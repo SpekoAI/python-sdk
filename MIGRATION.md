@@ -28,7 +28,7 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `synthesize_stream`, `SynthesizeStream` | Removed; use `synthesize` |
 | `complete(messages=..., intent=..., tools=..., tool_choice=..., reasoning_effort=...)` | `complete(input=..., max_output_tokens=..., routing=..., tools=..., response_format=..., temperature=..., top_p=...)`. `input` items are `{"type": "message", "role", "content": [{"type": "text", "text"}]}`, `function_call` and `function_result`. Returns `CompleteResult(id, route, output, stop_reason, usage)` |
 | `complete_stream` yielded `CompleteStreamMeta`/`Delta`/`Done` | Yields `CompleteStreamEvent` with `type` = the router's event name. An `error` event raises `SpekoApiError`; a stream that closes without `response.completed` raises `STREAM_TRUNCATED` |
-| `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto" or "explicit", "objective", "allow_providers", "deny_providers", "provider", "model"}` |
+| `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto", "objective", "allow_providers", "deny_providers"}` or `routing={"mode": "explicit", "model", "provider"}`. `mode` is required, `"explicit"` needs `model`, and only the chosen mode's fields are sent |
 
 ## Removed
 

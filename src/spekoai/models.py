@@ -56,16 +56,10 @@ class RoutingIntent(_SpekoModel):
     """Routing signal for the Speko router.
 
     - ``language``: BCP-47 tag, e.g. ``"en"`` or ``"es-MX"``.
-    - ``region``: optional region for streaming-provider rankings
-      (e.g. ``"us-east4"``, ``"eu-west1"``). Defaults server-side to
-      ``"global"``, which surfaces region-agnostic (batch) benchmark rows.
-      Set this when latency to a specific geography matters — STT/TTS
-      rankings differ per region.
     - ``optimize_for``: preset that biases the weighted score.
     """
 
     language: str
-    region: Optional[str] = None
     optimize_for: Optional[OptimizeFor] = None
 
 
@@ -144,14 +138,26 @@ ProviderOptions = dict[str, dict[str, Union[bool, int, float, str]]]
 
 
 class Routing(_SpekoSnakeModel):
-    """Omitted entirely, routing means mode "auto" with objective "balanced"."""
+    """How the router picks a provider. Omitted entirely, routing means mode
+    "auto" with objective "balanced"; given, mode is required.
 
-    mode: Optional[RoutingMode] = None
+    mode "auto" takes objective, allow_providers and deny_providers. mode
+    "explicit" takes model (required; "provider/model" or with provider) and
+    provider. The router refuses a field of the other mode, so only the
+    chosen mode's fields are sent."""
+
+    mode: RoutingMode
     objective: Optional[RoutingObjective] = None
     allow_providers: Optional[list[str]] = None
     deny_providers: Optional[list[str]] = None
     provider: Optional[str] = None
     model: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _explicit_needs_model(self) -> "Routing":
+        if self.mode == "explicit" and not self.model:
+            raise ValueError('routing mode "explicit" requires model')
+        return self
 
 
 class Route(_SpekoSnakeModel):

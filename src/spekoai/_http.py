@@ -114,6 +114,9 @@ def decode_sse_block_with_id(block: str) -> tuple[str, Optional[str], Any]:
     return event, event_id, data
 
 
+# An event is dispatched only at its blank line. A frame the connection cut
+# before that line is incomplete and is discarded, never parsed: a cut
+# response.completed must read as a truncated stream, not as the end.
 def iter_sse(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
     buffer = ""
     for chunk in chunks:
@@ -122,8 +125,6 @@ def iter_sse(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():
                 yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
 
 
 async def aiter_sse(chunks: AsyncIterator[str]) -> AsyncIterator[tuple[str, Any]]:
@@ -134,8 +135,6 @@ async def aiter_sse(chunks: AsyncIterator[str]) -> AsyncIterator[tuple[str, Any]
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():
                 yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
 
 
 def iter_sse_with_id(chunks: Iterable[str]) -> Iterator[tuple[str, Optional[str], Any]]:

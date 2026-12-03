@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator, Iterator
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -112,12 +113,21 @@ class _AsyncMissingHost(httpx.AsyncBaseTransport):
         raise SpekoConfigError(self._message)
 
 
+def _checked_host(host: str) -> str:
+    """Only an absolute http(s) URL: anything else would send the key to the
+    wrong place or fail on the first call with an unclear error."""
+    scheme = urlparse(host).scheme
+    if scheme not in ("http", "https") or not urlparse(host).netloc:
+        raise SpekoConfigError(f'Speko: the host must be an absolute http(s) URL, got "{host}".')
+    return host.rstrip("/")
+
+
 def _http_client(
     host: Optional[str], api_key: str, timeout: float, missing: str
 ) -> httpx.Client:
     if host:
         return httpx.Client(
-            base_url=host.rstrip("/"), timeout=timeout, headers=_default_headers(api_key)
+            base_url=_checked_host(host), timeout=timeout, headers=_default_headers(api_key)
         )
     return httpx.Client(
         base_url=_UNSET_HOST, timeout=timeout, headers=_default_headers(api_key),
@@ -130,7 +140,7 @@ def _async_http_client(
 ) -> httpx.AsyncClient:
     if host:
         return httpx.AsyncClient(
-            base_url=host.rstrip("/"), timeout=timeout, headers=_default_headers(api_key)
+            base_url=_checked_host(host), timeout=timeout, headers=_default_headers(api_key)
         )
     return httpx.AsyncClient(
         base_url=_UNSET_HOST, timeout=timeout, headers=_default_headers(api_key),

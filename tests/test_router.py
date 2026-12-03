@@ -159,3 +159,90 @@ def test_hosts_from_the_environment(monkeypatch):
     client.complete(**PARAMS)
     assert agents.call_count == 1 and llm.call_count == 1
     client.close()
+
+
+# --- routing, closed bodies, cut streams, hosts ---------------------------
+
+
+def test_routing_sends_only_the_chosen_mode_fields():
+    from spekoai.router import routing_wire
+
+    assert routing_wire({"mode": "auto", "objective": "cost", "provider": "x", "model": "y"}) == {
+        "mode": "auto",
+        "objective": "cost",
+    }
+    assert routing_wire({"mode": "explicit", "model": "openai/gpt-4.1", "objective": "cost"}) == {
+        "mode": "explicit",
+        "model": "openai/gpt-4.1",
+    }
+
+
+def test_routing_without_mode_or_explicit_without_model_is_refused():
+    from pydantic import ValidationError
+
+    from spekoai.router import routing_wire
+
+    with pytest.raises(ValidationError):
+        routing_wire({"objective": "cost"})
+    with pytest.raises(ValidationError):
+        routing_wire({"mode": "explicit", "provider": "openai"})
+
+
+@respx.mock
+def test_complete_projects_tools_and_routing(speko):
+    route = respx.post(f"{ROUTER}/v1/llm/responses").respond(json=LLM_RESPONSE)
+    speko.complete(
+        **PARAMS,
+        routing={"mode": "auto", "objective": "latency", "model": "stray"},
+        tools=[{"name": "lookup", "parameters": {"type": "object"}, "strict": True}],
+    )
+    body = json.loads(route.calls.last.request.content)
+    assert body["routing"] == {"mode": "auto", "objective": "latency"}
+    assert body["tools"] == [{"name": "lookup", "parameters": {"type": "object"}}]
+
+
+@respx.mock
+def test_transcribe_sends_audio_as_octet_stream(speko):
+    from tests.fixtures.router import TRANSCRIPTION, empty_wav
+
+    route = respx.post(f"{ROUTER}/v1/stt/transcriptions").respond(json=TRANSCRIPTION)
+    speko.transcribe(empty_wav(), language="en")
+    raw = route.calls.last.request.content
+    audio_part = raw[raw.index(b'name="audio"') :]
+    assert b"Content-Type: application/octet-stream" in audio_part
+
+
+@respx.mock
+def test_complete_stream_treats_a_cut_final_frame_as_truncated(speko):
+    body = sse(LLM_STREAM)
+    cut = body[: body.rindex("\n\n")]  # the last frame lost its blank line
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(return_value=stream_body(cut))
+    with pytest.raises(SpekoApiError) as exc:
+        list(speko.complete_stream(**PARAMS))
+    assert exc.value.code == "STREAM_TRUNCATED"
+
+
+@respx.mock
+def test_complete_stream_refuses_a_completed_event_without_usage(speko):
+    frames = [*LLM_STREAM[:-1], {"event": "response.completed", "data": {"stop_reason": "stop"}}]
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(return_value=stream_body(sse(frames)))
+    with pytest.raises(SpekoApiError) as exc:
+        list(speko.complete_stream(**PARAMS))
+    assert exc.value.code == "STREAM_TRUNCATED"
+
+
+@respx.mock
+def test_complete_stream_refuses_non_object_data(speko):
+    body = "event: response.text.delta\ndata: not json\n\n"
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(return_value=stream_body(body))
+    with pytest.raises(SpekoApiError) as exc:
+        list(speko.complete_stream(**PARAMS))
+    assert exc.value.code == "STREAM_MALFORMED"
+
+
+@pytest.mark.parametrize("host", ["/v1", "api.speko.test", "ftp://api.speko.test"])
+def test_a_host_that_is_not_an_absolute_http_url_is_refused(host):
+    with pytest.raises(SpekoConfigError):
+        Speko(api_key="sk_speko_test", base_url=host, router_url=ROUTER)
+    with pytest.raises(SpekoConfigError):
+        Speko(api_key="sk_speko_test", base_url=BASE, router_url=host)

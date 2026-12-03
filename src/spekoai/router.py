@@ -64,6 +64,35 @@ def _dump(value: Union[BaseModel, dict[str, Any]]) -> Any:
     return value
 
 
+ROUTING_ARMS = {
+    "auto": ("objective", "allow_providers", "deny_providers"),
+    "explicit": ("provider", "model"),
+}
+STT_OPTION_KEYS = (
+    "diarization",
+    "language_identification",
+    "keywords",
+    "noise_reduction",
+    "word_timestamps",
+    "translation",
+    "provider_options",
+)
+
+
+def routing_wire(routing: Union[Routing, dict[str, Any]]) -> dict[str, Any]:
+    """The chosen routing mode's fields only: the router rejects a field of the
+    other mode, and a routing without mode."""
+    value = Routing.model_validate(routing) if isinstance(routing, dict) else routing
+    dumped = value.model_dump(exclude_none=True)
+    return {"mode": value.mode, **{k: dumped[k] for k in ROUTING_ARMS[value.mode] if k in dumped}}
+
+
+def _tool_wire(tool: ToolInput) -> dict[str, Any]:
+    """FunctionTool's fields only: the router's tool object is closed."""
+    value = FunctionTool.model_validate(tool) if isinstance(tool, dict) else tool
+    return value.model_dump(exclude_none=True)
+
+
 def idempotency_headers(key: Optional[str]) -> dict[str, str]:
     """The router requires an Idempotency-Key on every POST. Pass your own to
     make a retry of the same request safe; the router refuses a second run of
@@ -85,16 +114,16 @@ def transcribe_parts(
         )
     request: dict[str, Any] = {}
     if routing:
-        request["routing"] = _dump(routing)
+        request["routing"] = routing_wire(routing)
     if language:
         request["language"] = language
-    features = {k: v for k, v in options.items() if v is not None}
+    features = {k: options[k] for k in STT_OPTION_KEYS if options.get(k) is not None}
     if features:
         request["options"] = features
     # Part order matters: the router hashes request, then audio.
     return [
         ("request", ("request.json", json.dumps(request).encode(), "application/json")),
-        ("audio", ("audio.wav", bytes(audio), "audio/wav")),
+        ("audio", ("audio.wav", bytes(audio), "application/octet-stream")),
     ]
 
 
@@ -107,9 +136,10 @@ def synthesize_body(
     language: Optional[str],
     provider_options: Optional[ProviderOptions],
 ) -> dict[str, Any]:
-    body: dict[str, Any] = {"input": text, "audio": _dump(audio)}
+    audio_config = AudioConfig.model_validate(audio) if isinstance(audio, dict) else audio
+    body: dict[str, Any] = {"input": text, "audio": audio_config.model_dump(exclude_none=True)}
     if routing:
-        body["routing"] = _dump(routing)
+        body["routing"] = routing_wire(routing)
     if voice:
         body["voice"] = voice
     if language:
@@ -150,9 +180,9 @@ def complete_body(
         "stream": stream,
     }
     if routing:
-        body["routing"] = _dump(routing)
+        body["routing"] = routing_wire(routing)
     if tools:
-        body["tools"] = [_dump(tool) for tool in tools]
+        body["tools"] = [_tool_wire(tool) for tool in tools]
     if response_format:
         body["response_format"] = _dump(response_format)
     if temperature is not None:
@@ -168,8 +198,16 @@ def _stream_event(event: str, data: Any) -> Optional[CompleteStreamEvent]:
         raise SpekoApiError(message, 0, code, **details)
     if event not in STREAM_EVENTS:
         return None
-    payload = data if isinstance(data, dict) else {}
-    return CompleteStreamEvent.model_validate({**payload, "type": event})
+    if not isinstance(data, dict):
+        raise SpekoApiError(
+            f"The response stream sent a malformed {event} event", 0, "STREAM_MALFORMED"
+        )
+    if event == "response.completed" and (
+        not isinstance(data.get("stop_reason"), str) or not isinstance(data.get("usage"), dict)
+    ):
+        # A completed event without its stop reason and usage is a cut stream.
+        raise _truncated()
+    return CompleteStreamEvent.model_validate({**data, "type": event})
 
 
 def _truncated() -> SpekoApiError:

@@ -14,9 +14,10 @@ Speko is a voice agent platform for business phone calls: teams build, test, run
 ## Installation
 
 ```bash
-pip install spekoai
+# 1.0 is a pre-release until the platform switch
+pip install --pre spekoai
 # or
-uv add spekoai
+uv add --prerelease=allow spekoai
 ```
 
 ## Quickstart

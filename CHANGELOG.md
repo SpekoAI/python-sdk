@@ -16,7 +16,8 @@ The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.m
 - `transcribe`, `synthesize`, `complete` and `complete_stream` use the router's request and result shapes; `transcribe` takes PCM16 WAV only.
 - `phone_numbers.create` returns an order; `get_order`, `list_orders` and `import_number` are new.
 - Call, transfer, callback, report, number, KYB and usage models follow the new platform; `EndCallResult.status` can be `"ended"`.
-- `voice.dial` returns `call_id` and accepts `run_mode="s2s"`.
+- `voice.dial` returns `call_id` and accepts `run_mode="s2s"`; `RoutingIntent` drops `region`.
+- `Routing.mode` is required. `base_url` and `router_url` must be absolute http(s) URLs.
 
 ### Removed
 

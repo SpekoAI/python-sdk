@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from pydantic.alias_generators import to_camel
 
 OptimizeFor = Literal["balanced", "accuracy", "latency", "cost"]
@@ -1528,6 +1528,14 @@ class WarmTransferDestination(_SpekoModel):
     summary: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
 
+    @model_serializer(mode="wrap")
+    def _omit_null_screening(self, handler: Any) -> Any:
+        # The cell takes an absent key or a boolean; null is a 400.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("screening", False) is None:
+            data.pop("screening")
+        return data
+
 
 class WarmTransferFallback(_SpekoModel):
     strategy: Optional[Literal["return_to_assistant", "take_message", "end_call"]] = None
@@ -1561,6 +1569,14 @@ class WarmTransferParams(_SpekoModel):
     voicemail_detection: Optional[WarmTransferVoicemailDetection] = None
     # Echoed on the transfer.
     metadata: Optional[dict[str, Any]] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_null_screening(self, handler: Any) -> Any:
+        # The cell takes an absent key or a boolean; null is a 400.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("screening", False) is None:
+            data.pop("screening")
+        return data
 
 
 class CancelWarmTransferParams(_SpekoModel):

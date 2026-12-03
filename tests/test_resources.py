@@ -290,6 +290,14 @@ def test_calls_on_the_telephony_routes(speko):
     assert sent_warm["screening"] is False
     assert sent_warm["destinations"][0]["screening"] is False
 
+    # An unset preference (None) is left out: the cell refuses null.
+    speko.calls.warm_transfer(
+        "call_1", {"destinations": [{"to": "+12015550199", "screening": None}], "screening": None}
+    )
+    sent_unset = json.loads(warm.calls.last.request.content)
+    assert "screening" not in sent_unset
+    assert "screening" not in sent_unset["destinations"][0]
+
     join_route = respx.post(f"{BASE}/v1/calls/sess_1/web-join").respond(
         json={
             "token": "tok",

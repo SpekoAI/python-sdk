@@ -348,3 +348,27 @@ def test_a_host_with_user_info_is_refused():
     with pytest.raises(SpekoConfigError) as exc:
         Speko(api_key="sk_speko_test", base_url="https://user:pw@api.test", router_url=ROUTER)
     assert "pw" not in str(exc.value)
+
+
+@respx.mock
+async def test_async_refuses_empty_routing_and_reads_a_cut_stream_as_truncated(aspeko):
+    from pydantic import ValidationError
+
+    route = respx.post(url__startswith=ROUTER).respond(json={})
+    with pytest.raises(ValidationError):
+        await aspeko.complete(**PARAMS, routing={})
+    assert not route.called
+
+    class _AsyncGen(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield sse(LLM_STREAM[:2]).encode()
+            raise httpx.RemoteProtocolError("peer closed connection")
+
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(
+        return_value=httpx.Response(200, stream=_AsyncGen())
+    )
+    with pytest.raises(SpekoApiError) as exc:
+        async for _ in aspeko.complete_stream(**PARAMS):
+            pass
+    assert exc.value.code == "STREAM_TRUNCATED"
+    assert isinstance(exc.value.__cause__, httpx.RemoteProtocolError)

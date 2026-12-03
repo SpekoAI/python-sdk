@@ -144,11 +144,12 @@ def test_phone_number_create_returns_the_order_and_sends_the_key(speko):
 
 @respx.mock
 def test_phone_number_import(speko):
+    # A fresh import answers 200 with no verification until one is started.
     route = respx.post(f"{BASE}/v1/phone-numbers/import").respond(
-        status_code=201, json=cell.PBX_NUMBER
+        status_code=200, json={**cell.PBX_NUMBER, "verified": False, "verification": None}
     )
     result = speko.phone_numbers.import_number({"e164": "+442071234567", "agent_id": "agent_1"})
-    assert result.verification.attempts_left == 3
+    assert result.verification is None
     assert json.loads(route.calls.last.request.content) == {
         "e164": "+442071234567",
         "agentId": "agent_1",
@@ -259,7 +260,8 @@ def test_calls_on_the_telephony_routes(speko):
     assert speko.calls.events("call_1")[0].leg_id == "leg_1"
 
     respx.get(f"{BASE}/v1/calls/call_1/report").respond(json=cell.CALL_REPORT)
-    assert speko.calls.report("call_1").call_id == "call_1"
+    report = speko.calls.report("call_1")
+    assert report.call_id == report.session_id == cell.CALL_REPORT["session_id"]
 
     finalize = respx.post(f"{BASE}/v1/calls/call_1/report/finalize").respond(
         status_code=202, json=cell.CALL_REPORT_PENDING
@@ -272,8 +274,21 @@ def test_calls_on_the_telephony_routes(speko):
     assert speko.calls.blind_transfer("call_1", {"to": "+12015550199"}).id == "call_1"
     assert json.loads(blind.calls.last.request.content) == {"to": "+12015550199"}
 
-    respx.post(f"{BASE}/v1/calls/call_1/end").respond(json=cell.SESSION_END)
-    assert speko.calls.end("call_1").status == "ended"
+    # The kill switch takes the session id, never the telephony call id.
+    session_id = cell.CALL["sessionId"]
+    assert session_id != "call_1"
+    end_route = respx.post(f"{BASE}/v1/calls/{session_id}/end").respond(json=cell.SESSION_END)
+    assert speko.calls.end(session_id).status == "ended"
+    assert end_route.called
+
+    warm = respx.post(f"{BASE}/v1/calls/call_1/transfers/warm").respond(json=cell.WARM_TRANSFER)
+    speko.calls.warm_transfer(
+        "call_1",
+        {"destinations": [{"to": "+12015550199", "screening": False}], "screening": False},
+    )
+    sent_warm = json.loads(warm.calls.last.request.content)
+    assert sent_warm["screening"] is False
+    assert sent_warm["destinations"][0]["screening"] is False
 
     join_route = respx.post(f"{BASE}/v1/calls/sess_1/web-join").respond(
         json={
@@ -641,11 +656,13 @@ def test_kyb_flow(speko):
             "business_profile": business,
             "authorized_representative": rep,
             "attestation_accepted": True,
+            "attestation_version": cell.KYB_OVERVIEW["requiredAttestation"]["version"],
         }
     )
     assert result.status == "submitted"
     sent = json.loads(route.calls.last.request.content)
     assert sent["attestationAccepted"] is True
+    assert sent["attestationVersion"] == "phone-communications-v2"
     assert sent["businessProfile"]["legalName"] == "Acme Inc"
 
     speko.phone_numbers.submit_kyb(
@@ -655,7 +672,7 @@ def test_kyb_flow(speko):
                 "use_case": "Inbound support and opted-in reminders",
             },
             "attestation_accepted": True,
-            "attestation_version": "phone-communications-v1",
+            "attestation_version": cell.KYB_OVERVIEW["requiredAttestation"]["version"],
         }
     )
     minimal_sent = json.loads(route.calls.last.request.content)
@@ -665,7 +682,7 @@ def test_kyb_flow(speko):
             "useCase": "Inbound support and opted-in reminders",
         },
         "attestationAccepted": True,
-        "attestationVersion": "phone-communications-v1",
+        "attestationVersion": "phone-communications-v2",
     }
     assert sent["businessProfile"]["address"]["postalCode"] == "94105"
 

@@ -298,3 +298,53 @@ def test_complete_stream_refuses_an_unknown_stop_reason(speko):
 def test_a_host_without_an_authority_is_refused():
     with pytest.raises(SpekoConfigError):
         Speko(api_key="sk_speko_test", base_url=BASE, router_url="https:router.test")
+
+
+@respx.mock
+def test_an_empty_routing_object_is_refused_before_any_request(speko):
+    from pydantic import ValidationError
+
+    from tests.fixtures.router import empty_wav
+
+    route = respx.post(url__startswith=ROUTER).respond(json={})
+    with pytest.raises(ValidationError):
+        speko.complete(**PARAMS, routing={})
+    with pytest.raises(ValidationError):
+        speko.synthesize(
+            "Hi",
+            audio={"encoding": "pcm_s16le", "sample_rate_hz": 24000, "channels": 1},
+            routing={},
+        )
+    with pytest.raises(ValidationError):
+        speko.transcribe(empty_wav(), routing={})
+    assert not route.called
+
+
+@respx.mock
+def test_a_connection_cut_mid_stream_reads_as_truncated(speko):
+    def cut(request):
+        def body():
+            yield sse(LLM_STREAM[:2]).encode()
+            raise httpx.RemoteProtocolError("peer closed connection")
+
+        return httpx.Response(200, stream=_Gen(body()))
+
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(side_effect=cut)
+    with pytest.raises(SpekoApiError) as exc:
+        list(speko.complete_stream(**PARAMS))
+    assert exc.value.code == "STREAM_TRUNCATED"
+    assert isinstance(exc.value.__cause__, httpx.RemoteProtocolError)
+
+
+class _Gen(httpx.SyncByteStream):
+    def __init__(self, gen):
+        self._gen = gen
+
+    def __iter__(self):
+        yield from self._gen
+
+
+def test_a_host_with_user_info_is_refused():
+    with pytest.raises(SpekoConfigError) as exc:
+        Speko(api_key="sk_speko_test", base_url="https://user:pw@api.test", router_url=ROUTER)
+    assert "pw" not in str(exc.value)

@@ -268,4 +268,3 @@ class AsyncAgentToolsResource:
         )
         raise_for_status(resp)
         return bool(resp.json().get("deleted", False))
-

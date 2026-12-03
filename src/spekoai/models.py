@@ -805,7 +805,9 @@ class PhoneNumberKybSubmitParams(_SpekoModel):
     business_profile: PhoneNumberKybBusinessProfile
     authorized_representative: PhoneNumberKybAuthorizedRepresentative
     attestation_accepted: Literal[True]
-    attestation_version: Optional[str] = None
+    # The version get_kyb() returns in required_attestation, after the
+    # signer accepted that text.
+    attestation_version: str
 
 
 class PhoneNumberKybMinimalSubmitParams(_SpekoModel):
@@ -1519,6 +1521,9 @@ class BlindTransferParams(_SpekoModel):
 class WarmTransferDestination(_SpekoModel):
     to: str
     label: Optional[str] = None
+    # False bridges the party into the call when it answers, without the
+    # agent screening it first. Overrides the request-level screening.
+    screening: Optional[bool] = None
     screening_prompt: Optional[str] = None
     summary: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
@@ -1543,6 +1548,10 @@ class WarmTransferParams(_SpekoModel):
     # Tried in order (1 to 10), then fallback.
     destinations: Optional[list[WarmTransferDestination]] = None
     from_: Optional[str] = Field(default=None, alias="from")
+    # False bridges each destination in directly, without agent screening. A
+    # call that cannot screen is refused with WARM_TRANSFER_SCREENING_UNSUPPORTED
+    # unless this is False.
+    screening: Optional[bool] = None
     screening_prompt: Optional[str] = None
     summary: Optional[str] = None
     # 1 to 120 seconds.

@@ -16,6 +16,15 @@ jobs:
       url: https://pypi.org/p/spekoai
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Only a commit already on next is released: a tag on a feature branch
+      # must not publish before review.
+      - name: Require the tagged commit on next
+        run: |
+          git fetch origin next
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/next
 
       - uses: astral-sh/setup-uv@v5
         with:

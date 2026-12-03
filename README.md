@@ -81,17 +81,26 @@ The stream ends with `response.completed`. An `error` event raises
 ## Agents, phone calls, and the rest of the platform
 
 ```python
-# Buy a number: pass the quoted prices and an idempotency key
+import time
+import uuid
+
+# Buy a number: pass the quoted prices and one idempotency key per intended
+# order. Save the body and the key together before the first attempt; a retry
+# after a timeout sends the same saved pair (a changed body under the same key
+# is refused with 409 IDEMPOTENCY_KEY_CONFLICT). A price above the quote is
+# refused with 409 before any order exists.
 number = speko.phone_numbers.search_available(country="US", area_code="415")[0]
-order = speko.phone_numbers.create(
-    {
+saved = {
+    "key": str(uuid.uuid4()),
+    "body": {
         "e164": number.e164,
         "agent_id": "ag_123",
         "expected_setup_price_micro_usd": number.setup_price_micro_usd,
         "expected_monthly_price_micro_usd": number.monthly_price_micro_usd,
     },
-    idempotency_key=f"buy-{number.e164}",
-)
+}
+# ...store `saved` in your database here; on a retry, load it instead...
+order = speko.phone_numbers.create(saved["body"], idempotency_key=saved["key"])
 while order.status == "pending":
     time.sleep(2)
     order = speko.phone_numbers.get_order(order.id)

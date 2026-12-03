@@ -17,6 +17,8 @@ The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.m
 - `phone_numbers.create` returns an order; `get_order`, `list_orders` and `import_number` are new.
 - Call, transfer, callback, report, number, KYB and usage models follow the new platform; `EndCallResult.status` can be `"ended"`.
 - `voice.dial` returns `call_id` and accepts `run_mode="s2s"`; `RoutingIntent` drops `region`.
+- `calls.end` takes the session id. `warm_transfer` takes `screening`. `submit_kyb` requires `attestation_version` in both forms.
+- A connection cut mid-stream raises `STREAM_TRUNCATED` like a clean early end.
 - `Routing.mode` is required. `base_url` and `router_url` must be absolute http(s) URLs.
 
 ### Removed

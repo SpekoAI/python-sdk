@@ -124,7 +124,7 @@ def transcribe_parts(
             "Convert other formats before sending."
         )
     request: dict[str, Any] = {}
-    if routing:
+    if routing is not None:
         request["routing"] = routing_wire(routing)
     if language:
         request["language"] = language
@@ -147,7 +147,7 @@ def synthesize_body(
 ) -> dict[str, Any]:
     audio_config = AudioConfig.model_validate(audio) if isinstance(audio, dict) else audio
     body: dict[str, Any] = {"input": text, "audio": audio_config.model_dump(exclude_none=True)}
-    if routing:
+    if routing is not None:
         body["routing"] = routing_wire(routing)
     if voice:
         body["voice"] = voice
@@ -188,7 +188,7 @@ def complete_body(
         "max_output_tokens": max_output_tokens,
         "stream": stream,
     }
-    if routing:
+    if routing is not None:
         body["routing"] = routing_wire(routing)
     if tools:
         body["tools"] = [_tool_wire(tool) for tool in tools]
@@ -218,7 +218,9 @@ def _stream_event(event: str, data: Any) -> Optional[CompleteStreamEvent]:
             f"The response stream sent a malformed {event} event", 0, "STREAM_MALFORMED"
         )
     if event == "response.completed" and (
-        data.get("stop_reason") not in STOP_REASONS or not isinstance(data.get("usage"), dict)
+        not isinstance(data.get("stop_reason"), str)
+        or data["stop_reason"] not in STOP_REASONS
+        or not isinstance(data.get("usage"), dict)
     ):
         # A completed event without its stop reason and usage is a cut stream.
         raise _truncated()
@@ -231,11 +233,18 @@ def _truncated() -> SpekoApiError:
     )
 
 
+# A connection dropped mid-body (a chunked response cut short, a reset) is the
+# same truncation as a clean early EOF: the terminal event never arrived.
+_CUT_STREAM = (httpx.RemoteProtocolError, httpx.ReadError)
+
+
 class RouterCalls:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
 
-    def transcribe(self, audio: bytes, *, idempotency_key: Optional[str], **kw: Any) -> TranscribeResult:
+    def transcribe(
+        self, audio: bytes, *, idempotency_key: Optional[str], **kw: Any
+    ) -> TranscribeResult:
         parts = transcribe_parts(audio, **kw)
         resp = self._client.post(
             "/v1/stt/transcriptions", files=parts, headers=idempotency_headers(idempotency_key)
@@ -243,9 +252,13 @@ class RouterCalls:
         raise_for_status(resp)
         return TranscribeResult.model_validate(resp.json())
 
-    def synthesize(self, text: str, *, idempotency_key: Optional[str], **kw: Any) -> SynthesizeResult:
+    def synthesize(
+        self, text: str, *, idempotency_key: Optional[str], **kw: Any
+    ) -> SynthesizeResult:
         resp = self._client.post(
-            "/v1/tts/speech", json=synthesize_body(text, **kw), headers=idempotency_headers(idempotency_key)
+            "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
         )
         raise_for_status(resp)
         return synthesize_result(resp)
@@ -259,19 +272,24 @@ class RouterCalls:
         raise_for_status(resp)
         return CompleteResult.model_validate(resp.json())
 
-    def complete_stream(self, *, idempotency_key: Optional[str], **kw: Any) -> Iterator[CompleteStreamEvent]:
+    def complete_stream(
+        self, *, idempotency_key: Optional[str], **kw: Any
+    ) -> Iterator[CompleteStreamEvent]:
         headers = {**idempotency_headers(idempotency_key), "Accept": "text/event-stream"}
         with self._client.stream(
             "POST", "/v1/llm/responses", json=complete_body(stream=True, **kw), headers=headers
         ) as resp:
             raise_for_status_streamed(resp)
-            for event, data in iter_sse(resp.iter_text()):
-                parsed = _stream_event(event, data)
-                if parsed is None:
-                    continue
-                yield parsed
-                if parsed.type == "response.completed":
-                    return
+            try:
+                for event, data in iter_sse(resp.iter_text()):
+                    parsed = _stream_event(event, data)
+                    if parsed is None:
+                        continue
+                    yield parsed
+                    if parsed.type == "response.completed":
+                        return
+            except _CUT_STREAM as err:
+                raise _truncated() from err
         raise _truncated()
 
 
@@ -293,7 +311,9 @@ class AsyncRouterCalls:
         self, text: str, *, idempotency_key: Optional[str], **kw: Any
     ) -> SynthesizeResult:
         resp = await self._client.post(
-            "/v1/tts/speech", json=synthesize_body(text, **kw), headers=idempotency_headers(idempotency_key)
+            "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
         )
         raise_for_status(resp)
         return synthesize_result(resp)
@@ -315,11 +335,14 @@ class AsyncRouterCalls:
             "POST", "/v1/llm/responses", json=complete_body(stream=True, **kw), headers=headers
         ) as resp:
             await araise_for_status_streamed(resp)
-            async for event, data in aiter_sse(resp.aiter_text()):
-                parsed = _stream_event(event, data)
-                if parsed is None:
-                    continue
-                yield parsed
-                if parsed.type == "response.completed":
-                    return
+            try:
+                async for event, data in aiter_sse(resp.aiter_text()):
+                    parsed = _stream_event(event, data)
+                    if parsed is None:
+                        continue
+                    yield parsed
+                    if parsed.type == "response.completed":
+                        return
+            except _CUT_STREAM as err:
+                raise _truncated() from err
         raise _truncated()

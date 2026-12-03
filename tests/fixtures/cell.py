@@ -349,8 +349,9 @@ CALLBACK = {
     "updatedAt": "2026-12-03T10:00:00.000Z"
 }
 
+# call-report.ts sets both ids to the session id.
 CALL_REPORT = {
-    "call_id": "call_1",
+    "call_id": "6f1c2a9e-1d3b-4c5e-9f70-0a1b2c3d4e5f",
     "session_id": "6f1c2a9e-1d3b-4c5e-9f70-0a1b2c3d4e5f",
     "summary": "Booked a table for two.",
     "outcome": "completed",
@@ -451,10 +452,12 @@ KYB_OVERVIEW = {
         "businessName": "Acme",
         "useCase": "Customer support calls"
     },
+    # PHONE_NUMBER_KYB_ATTESTATION, platform-next@241c1940
+    # apps/server/src/identity/auth/phone-grant.ts:4-8 (text shortened).
     "requiredAttestation": {
-        "version": "2026-10",
-        "text": "I confirm…",
-        "termsVersion": "2026-10"
+        "version": "phone-communications-v2",
+        "text": "I am authorized to bind the business named above, ...",
+        "termsVersion": "2026-08-22"
     },
     "attestationRequired": True,
     "complianceAccess": "awaiting_attestation",

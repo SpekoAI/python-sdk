@@ -45,10 +45,10 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `calls.get(id)` returned `CallDetail` with transcript and report | Returns `Call(id, session_id, direction, agent_id, status, created_at, ended_at, legs)`. Read `sessions.transcript(call.session_id)`, `calls.report(id)`, `calls.recording(id)` |
 | `calls.events(id)` | Each `CallEvent` is `(leg_id, source, type, occurred_at, applied)` |
 | `calls.report(id)` | `CallReport` with `call_id`, `outcome_label`, `criteria_results`; no cost, contact, voicemail or webhook fields |
-| `calls.finalize_report(id, params)` | `finalize_report(id)` returns the `CallReport`, or `CallReportPending(session_id, status="pending", available_at)` |
-| `calls.end(id)` | `status` can also be `"ended"` |
+| `calls.finalize_report(id, params)` | `finalize_report(id)` returns the `CallReport` if it exists, or `CallReportPending(session_id, status="pending", available_at)`; it does not start the post-call job |
+| `calls.end(id)` | `end(session_id)`: pass the session id (`VoiceDialResult.session_id`, `Call.session_id`). The telephony `call_id` that `voice.dial` now also returns answers 404 here. `status` can also be `"ended"` |
 | `blind_transfer` returned `CallTransfer` | Returns the `Call`; params are only `to` |
-| `warm_transfer`, `complete_warm_transfer(id, transfer_id, params)`, `cancel_warm_transfer` | Return `WarmTransfer`; `complete_warm_transfer` takes no params; `participant_identity` and `outbound_trunk_id` are gone |
+| `warm_transfer`, `complete_warm_transfer(id, transfer_id, params)`, `cancel_warm_transfer` | Return `WarmTransfer`; `complete_warm_transfer` takes no params; `participant_identity` and `outbound_trunk_id` are gone. `screening=False` (request or destination) bridges without agent screening; a call that cannot screen is refused unless it is set |
 | `callbacks.list(source_session_id=...)` sent `source_session_id` | Sends `sourceSessionId`; `ScheduledCallback` has `to`/`from_` instead of `to_number`/`from_number` |
 | `voice.dial` returned `call_control_id` | Returns `call_id`; `status` is the caller's leg status |
 | `voice.dial({"run_mode": "s2s"})` was refused | Works. Refused with `REALTIME_UNAVAILABLE` while no worker runs realtime, `HANDOFF_UNAVAILABLE` with `handoff`, `CALL_BEHAVIOR_UNSUPPORTED` with answering-machine settings it cannot honour, and `FISH_LIVE3_PHONE_UNSUPPORTED` on a Fish Live 3 agent. At most 3,600 s |
@@ -58,4 +58,5 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `phone_numbers.create(params)` returned the number | Returns `PhoneNumberOrder` (`pending`, `completed` or `failed`). Pass `expected_setup_price_micro_usd` and `expected_monthly_price_micro_usd` from the search, and `idempotency_key=` so a retry cannot buy twice. Follow it with `get_order(id)`; `list_orders()` lists them |
 | `phone_numbers.import_sip_trunk` | `import_number({"e164", "agent_id"})` returns `PbxNumber` |
 | `phone_numbers.get_kyb` | No `prefill`; adds `submission_mode`, `compliance_hold`; the attestation has no `terms_url` |
+| `phone_numbers.submit_kyb` | Both forms require `attestation_version`: the `required_attestation.version` from `get_kyb()`, after the signer accepted its text. A submitted declaration still needs approval before a purchase |
 | `usage.get` | No `minutes_cost`, `add_on_cost`, `minutes_billed_seconds`, `charge_kind` or `type` |

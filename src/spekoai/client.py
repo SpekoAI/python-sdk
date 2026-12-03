@@ -116,9 +116,19 @@ class _AsyncMissingHost(httpx.AsyncBaseTransport):
 def _checked_host(host: str) -> str:
     """Only an absolute http(s) URL: anything else would send the key to the
     wrong place or fail on the first call with an unclear error."""
-    scheme = urlparse(host).scheme
-    if scheme not in ("http", "https") or not urlparse(host).netloc:
-        raise SpekoConfigError(f'Speko: the host must be an absolute http(s) URL, got "{host}".')
+    parsed = urlparse(host)
+    # No user:password@ either: httpx would turn it into Basic auth and drop
+    # the bearer key header. The message does not echo the value.
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise SpekoConfigError(
+            "Speko: the host must be an absolute http(s) URL such as https://api.example.com, "
+            "without user info."
+        )
     return host.rstrip("/")
 
 

@@ -60,8 +60,9 @@ class CallsResource:
         return CallReport.model_validate(resp.json())
 
     def finalize_report(self, call_id: str) -> FinalizeCallReportResult:
-        """Build the report now. Returns the CallReport, or CallReportPending
-        (HTTP 202) with available_at while it is being built."""
+        """Return the report if it exists, else CallReportPending (HTTP 202)
+        with available_at, when the post-call job is due. It does not start
+        or hurry that job."""
         resp = self._client.post(f"/v1/calls/{path_id(call_id)}/report/finalize", json={})
         raise_for_status(resp)
         return _finalize_result(resp)
@@ -108,12 +109,15 @@ class CallsResource:
         raise_for_status(resp)
         return CallListenCredentials.model_validate(resp.json())
 
-    def end(self, call_id: str) -> EndCallResult:
+    def end(self, session_id: str) -> EndCallResult:
         """End a live call now (kill switch): tears the room down, which
-        hangs up every leg. Returns ``status='ending'`` once teardown was
-        requested, ``'ended'`` when the session had nothing to tear down,
-        or ``'already_ended'`` if the call was over."""
-        resp = self._client.post(f"/v1/calls/{path_id(call_id)}/end", json={})
+        hangs up every leg. Takes the session id (``VoiceDialResult.session_id``,
+        ``Call.session_id``), not the telephony ``call_id``: the cell ends
+        sessions and answers 404 for a telephony id. Returns
+        ``status='ending'`` once teardown was requested, ``'ended'`` when the
+        session had nothing to tear down, or ``'already_ended'`` if the call
+        was over."""
+        resp = self._client.post(f"/v1/calls/{path_id(session_id)}/end", json={})
         raise_for_status(resp)
         return EndCallResult.model_validate(resp.json())
 
@@ -211,8 +215,9 @@ class AsyncCallsResource:
         raise_for_status(resp)
         return CallListenCredentials.model_validate(resp.json())
 
-    async def end(self, call_id: str) -> EndCallResult:
-        resp = await self._client.post(f"/v1/calls/{path_id(call_id)}/end", json={})
+    async def end(self, session_id: str) -> EndCallResult:
+        """See CallsResource.end: takes the session id, not the telephony call_id."""
+        resp = await self._client.post(f"/v1/calls/{path_id(session_id)}/end", json={})
         raise_for_status(resp)
         return EndCallResult.model_validate(resp.json())
 

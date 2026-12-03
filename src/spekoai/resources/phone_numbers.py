@@ -100,8 +100,10 @@ class PhoneNumbersResource:
         same idempotency_key).
 
         Pass expected_setup_price_micro_usd and expected_monthly_price_micro_usd
-        from search_available, so the order fails instead of charging a changed
-        price, and an idempotency_key, so a retry cannot buy twice.
+        from search_available: a price above them is refused with 409 before any
+        order exists (a lower price goes through). Pass an idempotency_key minted
+        once per intended order and saved with the order body, so a retry of the
+        same body cannot buy twice.
         """
         resp = self._client.post(
             "/v1/phone-numbers",

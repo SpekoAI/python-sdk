@@ -5,26 +5,17 @@ repository.
 
 ## How contributions flow
 
-`SpekoAI/python-sdk` is a public mirror of a package that lives inside an
-internal SpekoAI monorepo. When a PR is merged here, an automated workflow
-opens a follow-up PR in the monorepo to import the change; once that merges,
-the SDK's next release includes it.
-
-This means:
-
-- File issues and PRs on this repo — they're seen.
-- `main` is force-updated from the monorepo on every sync, so don't rely on
-  long-lived branches off `main`. Rebase before every push.
-- Releases are cut from the monorepo and pushed here as tags (`v*`), which
-  trigger the automated PyPI publish.
+The 1.x SDK lives on the `next` branch: open PRs against `next`. `main`
+still carries the 0.x releases. A `v*` tag on `next` publishes a PyPI
+pre-release.
 
 ## Local development
 
 ```bash
 git clone https://github.com/SpekoAI/python-sdk.git
 cd python-sdk
-pip install -e '.[dev]'
-pytest
+uv sync
+uv run pytest
 ruff check .
 ```
 

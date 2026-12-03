@@ -5,18 +5,19 @@ import pytest
 from spekoai import AsyncSpeko, Speko
 
 BASE = "https://api.test"
+ROUTER = "https://router.test"
 
 
 @pytest.fixture
 def speko():
-    client = Speko(api_key="sk-test", base_url=BASE)
+    client = Speko(api_key="sk_speko_test", base_url=BASE, router_url=ROUTER)
     yield client
     client.close()
 
 
 @pytest.fixture
 async def aspeko():
-    client = AsyncSpeko(api_key="sk-test", base_url=BASE)
+    client = AsyncSpeko(api_key="sk_speko_test", base_url=BASE, router_url=ROUTER)
     yield client
     await client.close()
 

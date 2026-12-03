@@ -3,15 +3,13 @@ import runpy
 
 import spekoai._user_agent as user_agent_module
 import spekoai.client as client_module
-import spekoai.realtime as realtime_module
 
 
-def test_rest_and_realtime_share_installed_package_identity():
+def test_rest_and_router_share_installed_package_identity():
     expected = f"spekoai-python/{importlib.metadata.version('spekoai')}"
     assert user_agent_module.USER_AGENT == expected
     assert client_module.USER_AGENT == expected
-    assert realtime_module.USER_AGENT == expected
-    assert client_module._default_headers("sk-test")["User-Agent"] == expected
+    assert client_module._default_headers("sk_speko_test")["User-Agent"] == expected
 
 
 def test_package_identity_uses_distribution_metadata(monkeypatch):

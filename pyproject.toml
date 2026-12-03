@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "spekoai"
-version = "0.2.5"
+version = "1.0.0rc1"
 description = "Official Python SDK for Speko: build AI phone agents, manage phone numbers, place calls, send SMS, and run speech-to-text, LLM and text-to-speech."
 readme = "README.md"
 license = "MIT"
@@ -63,7 +63,7 @@ Homepage = "https://speko.com"
 Documentation = "https://docs.speko.ai/sdk-python/overview"
 Repository = "https://github.com/SpekoAI/python-sdk"
 Issues = "https://github.com/SpekoAI/python-sdk/issues"
-Changelog = "https://github.com/SpekoAI/python-sdk/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/SpekoAI/python-sdk/blob/next/CHANGELOG.md"
 
 [dependency-groups]
 dev = [

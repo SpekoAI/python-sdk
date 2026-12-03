@@ -5,6 +5,23 @@ All notable changes to `spekoai` (Python SDK) will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0rc1] - unreleased
+
+The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.md](./MIGRATION.md) for each change.
+
+### Changed (breaking)
+
+- Two hosts, no defaults: `base_url` (or `SPEKO_API_URL`) for the platform, `router_url` (or `SPEKO_ROUTER_URL`) for `transcribe`, `synthesize`, `complete` and `complete_stream`. A call without its host raises `SpekoConfigError`.
+- The API key must start with `sk_speko_`.
+- `transcribe`, `synthesize`, `complete` and `complete_stream` use the router's request and result shapes; `transcribe` takes PCM16 WAV only.
+- `phone_numbers.create` returns an order; `get_order`, `list_orders` and `import_number` are new.
+- Call, transfer, callback, report, number, KYB and usage models follow the new platform; `EndCallResult.status` can be `"ended"`.
+- `voice.dial` returns `call_id` and accepts `run_mode="s2s"`.
+
+### Removed
+
+- `connect_realtime`, `sessions.stream`, `transcribe_stream`, `synthesize_stream`, `agents.tools.list_chat_tools`, `phone_numbers.import_sip_trunk`.
+
 ## [0.2.5] - 2026-11-18
 
 ### Added

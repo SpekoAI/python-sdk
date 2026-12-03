@@ -22,7 +22,6 @@ from spekoai.models import (
     AgentToolRow,
     AgentToolUpdateParams,
     AgentUpdateParams,
-    ChatTool,
     PhoneNumberRow,
 )
 
@@ -30,22 +29,6 @@ AgentCreateInput = Union[AgentCreateParams, dict[str, Any]]
 AgentUpdateInput = Union[AgentUpdateParams, dict[str, Any]]
 ToolCreateInput = Union[AgentToolCreateParams, dict[str, Any]]
 ToolUpdateInput = Union[AgentToolUpdateParams, dict[str, Any]]
-
-
-def _to_chat_tool(row: AgentToolRow) -> ChatTool:
-    """Convert a serialized ``AgentToolRow`` into a ``ChatTool``. The row's
-    ``source`` is structurally identical to ``ChatToolSource`` for every
-    kind; ``execution_mode`` is derived from ``source.kind``."""
-    return ChatTool.model_validate(
-        {
-            "name": row.name,
-            "description": row.description,
-            "parameters": row.parameters,
-            "executionMode": row.source.kind,
-            "source": row.source.model_dump(by_alias=True, exclude_none=True),
-            "preToolSpeech": row.pre_tool_speech,
-        }
-    )
 
 
 class AgentsResource:
@@ -104,9 +87,7 @@ class AgentsResource:
         return PhoneNumberRow.model_validate(resp.json())
 
     def detach_phone_number(self, phone_number_id: str) -> PhoneNumberRow:
-        """Unlink a phone number from any agent. Inbound calls fall back to
-        the number's ``dispatch_metadata_template`` (or fail if neither is
-        configured)."""
+        """Unlink a phone number from any agent. Inbound calls to it then have no agent."""
         resp = self._client.patch(
             f"/v1/phone-numbers/{path_id(phone_number_id)}", json={"agentId": None}
         )
@@ -184,13 +165,6 @@ class AgentToolsResource:
         resp = self._client.delete(f"/v1/agents/{path_id(agent_id)}/tools/{path_id(tool_id)}")
         raise_for_status(resp)
         return bool(resp.json().get("deleted", False))
-
-    def list_chat_tools(self, agent_id: str, *, available: bool = False) -> list[ChatTool]:
-        """Fetch this agent's registered tools and convert them into the
-        ``ChatTool`` shape that ``speko.complete(tools=...)`` accepts. Covers
-        all four source kinds — load once and pass the result straight to
-        ``complete``."""
-        return [_to_chat_tool(row) for row in self.list(agent_id, available=available)]
 
 
 class AsyncAgentsResource:
@@ -295,6 +269,3 @@ class AsyncAgentToolsResource:
         raise_for_status(resp)
         return bool(resp.json().get("deleted", False))
 
-    async def list_chat_tools(self, agent_id: str, *, available: bool = False) -> list[ChatTool]:
-        rows = await self.list(agent_id, available=available)
-        return [_to_chat_tool(row) for row in rows]

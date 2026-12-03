@@ -222,30 +222,17 @@ class Speko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
-        diarization: Optional[bool] = None,
-        keywords: Optional[list[str]] = None,
-        noise_reduction: Optional[bool] = None,
-        word_timestamps: Optional[bool] = None,
-        translation: Optional[dict[str, str]] = None,
-        provider_options: Optional[ProviderOptions] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """Transcribe one PCM16 WAV clip (at most 7,200 s and 64 MiB) on the
         router: POST /v1/stt/transcriptions. Other containers raise
-        SpekoConfigError before any upload."""
+        SpekoConfigError before any upload. The router refuses transcription
+        options (diarization, keywords, ...) on this route, so none are taken."""
         return self._router.transcribe(
             audio,
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
-            options={
-                "diarization": diarization,
-                "keywords": keywords,
-                "noise_reduction": noise_reduction,
-                "word_timestamps": word_timestamps,
-                "translation": translation,
-                "provider_options": provider_options,
-            },
         )
 
     def synthesize(
@@ -397,12 +384,6 @@ class AsyncSpeko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
-        diarization: Optional[bool] = None,
-        keywords: Optional[list[str]] = None,
-        noise_reduction: Optional[bool] = None,
-        word_timestamps: Optional[bool] = None,
-        translation: Optional[dict[str, str]] = None,
-        provider_options: Optional[ProviderOptions] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """See Speko.transcribe."""
@@ -411,14 +392,6 @@ class AsyncSpeko:
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
-            options={
-                "diarization": diarization,
-                "keywords": keywords,
-                "noise_reduction": noise_reduction,
-                "word_timestamps": word_timestamps,
-                "translation": translation,
-                "provider_options": provider_options,
-            },
         )
 
     async def synthesize(

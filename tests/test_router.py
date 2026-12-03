@@ -171,10 +171,9 @@ def test_routing_sends_only_the_chosen_mode_fields():
         "mode": "auto",
         "objective": "cost",
     }
-    assert routing_wire({"mode": "explicit", "model": "openai/gpt-4.1", "objective": "cost"}) == {
-        "mode": "explicit",
-        "model": "openai/gpt-4.1",
-    }
+    assert routing_wire(
+        {"mode": "explicit", "provider": "openai", "model": "gpt-4.1", "objective": "cost"}
+    ) == {"mode": "explicit", "provider": "openai", "model": "gpt-4.1"}
 
 
 def test_routing_without_mode_or_explicit_without_model_is_refused():
@@ -186,6 +185,14 @@ def test_routing_without_mode_or_explicit_without_model_is_refused():
         routing_wire({"objective": "cost"})
     with pytest.raises(ValidationError):
         routing_wire({"mode": "explicit", "provider": "openai"})
+    with pytest.raises(ValidationError):
+        routing_wire({"mode": "explicit", "model": "gpt-5.2"})
+    with pytest.raises(ValidationError):
+        routing_wire({"mode": "Auto"})
+    assert routing_wire({"mode": "explicit", "model": "openai/gpt-5.2"}) == {
+        "mode": "explicit",
+        "model": "openai/gpt-5.2",
+    }
 
 
 @respx.mock
@@ -246,3 +253,46 @@ def test_a_host_that_is_not_an_absolute_http_url_is_refused(host):
         Speko(api_key="sk_speko_test", base_url=host, router_url=ROUTER)
     with pytest.raises(SpekoConfigError):
         Speko(api_key="sk_speko_test", base_url=BASE, router_url=host)
+
+
+@respx.mock
+def test_complete_projects_input_items_and_response_format(speko):
+    route = respx.post(f"{ROUTER}/v1/llm/responses").respond(json=LLM_RESPONSE)
+    speko.complete(
+        input=[
+            {"type": "message", "role": "user", "name": "x",
+             "content": [{"type": "text", "text": "Hi", "cache": True}]},
+            {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}", "id": "s"},
+            {"type": "function_result", "call_id": "c1", "result": "ok", "is_error": True},
+        ],
+        max_output_tokens=64,
+        response_format={"type": "json_schema", "name": "out", "schema": {"type": "object"}, "x": 1},
+    )
+    body = json.loads(route.calls.last.request.content)
+    assert body["input"] == [
+        {"type": "message", "role": "user", "content": [{"type": "text", "text": "Hi"}]},
+        {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"},
+        {"type": "function_result", "call_id": "c1", "result": "ok"},
+    ]
+    assert body["response_format"] == {
+        "type": "json_schema",
+        "name": "out",
+        "schema": {"type": "object"},
+    }
+
+
+@respx.mock
+def test_complete_stream_refuses_an_unknown_stop_reason(speko):
+    frames = [
+        *LLM_STREAM[:-1],
+        {"event": "response.completed", "data": {"stop_reason": "done", "usage": {}}},
+    ]
+    respx.post(f"{ROUTER}/v1/llm/responses").mock(return_value=stream_body(sse(frames)))
+    with pytest.raises(SpekoApiError) as exc:
+        list(speko.complete_stream(**PARAMS))
+    assert exc.value.code == "STREAM_TRUNCATED"
+
+
+def test_a_host_without_an_authority_is_refused():
+    with pytest.raises(SpekoConfigError):
+        Speko(api_key="sk_speko_test", base_url=BASE, router_url="https:router.test")

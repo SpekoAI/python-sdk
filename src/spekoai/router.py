@@ -27,7 +27,10 @@ from spekoai.models import (
     AudioConfig,
     CompleteResult,
     CompleteStreamEvent,
+    FunctionCallItem,
+    FunctionResultItem,
     FunctionTool,
+    MessageItem,
     ProviderOptions,
     ResponseFormat,
     Routing,
@@ -68,15 +71,7 @@ ROUTING_ARMS = {
     "auto": ("objective", "allow_providers", "deny_providers"),
     "explicit": ("provider", "model"),
 }
-STT_OPTION_KEYS = (
-    "diarization",
-    "language_identification",
-    "keywords",
-    "noise_reduction",
-    "word_timestamps",
-    "translation",
-    "provider_options",
-)
+STOP_REASONS = frozenset({"stop", "max_output_tokens", "tool_call"})
 
 
 def routing_wire(routing: Union[Routing, dict[str, Any]]) -> dict[str, Any]:
@@ -85,6 +80,23 @@ def routing_wire(routing: Union[Routing, dict[str, Any]]) -> dict[str, Any]:
     value = Routing.model_validate(routing) if isinstance(routing, dict) else routing
     dumped = value.model_dump(exclude_none=True)
     return {"mode": value.mode, **{k: dumped[k] for k in ROUTING_ARMS[value.mode] if k in dumped}}
+
+
+_ITEM_MODELS: dict[str, type[BaseModel]] = {
+    "message": MessageItem,
+    "function_call": FunctionCallItem,
+    "function_result": FunctionResultItem,
+}
+
+
+def _input_item_wire(item: ItemInput) -> dict[str, Any]:
+    """An input item's own fields only: every item arm is a closed object."""
+    kind = item.get("type") if isinstance(item, dict) else getattr(item, "type", None)
+    model = _ITEM_MODELS.get(kind) if isinstance(kind, str) else None
+    if model is None:
+        raise SpekoConfigError(f"Speko: unknown input item type {kind!r}")
+    value = model.model_validate(item if isinstance(item, dict) else item.model_dump())
+    return value.model_dump(by_alias=True, exclude_none=True)
 
 
 def _tool_wire(tool: ToolInput) -> dict[str, Any]:
@@ -105,7 +117,6 @@ def transcribe_parts(
     *,
     routing: RoutingInput,
     language: Optional[str],
-    options: dict[str, Any],
 ) -> list[tuple[str, tuple[str, bytes, str]]]:
     if not is_wav(audio):
         raise SpekoConfigError(
@@ -117,9 +128,7 @@ def transcribe_parts(
         request["routing"] = routing_wire(routing)
     if language:
         request["language"] = language
-    features = {k: options[k] for k in STT_OPTION_KEYS if options.get(k) is not None}
-    if features:
-        request["options"] = features
+    # No options: the router refuses any transcription option on this route.
     # Part order matters: the router hashes request, then audio.
     return [
         ("request", ("request.json", json.dumps(request).encode(), "application/json")),
@@ -175,7 +184,7 @@ def complete_body(
     stream: bool,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "input": [_dump(item) for item in input],
+        "input": [_input_item_wire(item) for item in input],
         "max_output_tokens": max_output_tokens,
         "stream": stream,
     }
@@ -184,7 +193,13 @@ def complete_body(
     if tools:
         body["tools"] = [_tool_wire(tool) for tool in tools]
     if response_format:
-        body["response_format"] = _dump(response_format)
+        fmt = (
+            ResponseFormat.model_validate(response_format)
+            if isinstance(response_format, dict)
+            else response_format
+        )
+        # The schema itself is the caller's JSON Schema and is sent as is.
+        body["response_format"] = fmt.model_dump(by_alias=True, exclude_none=True)
     if temperature is not None:
         body["temperature"] = temperature
     if top_p is not None:
@@ -203,7 +218,7 @@ def _stream_event(event: str, data: Any) -> Optional[CompleteStreamEvent]:
             f"The response stream sent a malformed {event} event", 0, "STREAM_MALFORMED"
         )
     if event == "response.completed" and (
-        not isinstance(data.get("stop_reason"), str) or not isinstance(data.get("usage"), dict)
+        data.get("stop_reason") not in STOP_REASONS or not isinstance(data.get("usage"), dict)
     ):
         # A completed event without its stop reason and usage is a cut stream.
         raise _truncated()

@@ -155,8 +155,13 @@ class Routing(_SpekoSnakeModel):
 
     @model_validator(mode="after")
     def _explicit_needs_model(self) -> "Routing":
-        if self.mode == "explicit" and not self.model:
-            raise ValueError('routing mode "explicit" requires model')
+        if self.mode == "explicit":
+            prefix, slash, rest = (self.model or "").partition("/")
+            combined = bool(slash and prefix.strip() and rest.strip())
+            if not (self.model or "").strip() or (not (self.provider or "").strip() and not combined):
+                raise ValueError(
+                    'routing mode "explicit" requires provider and model, or model "provider/model"'
+                )
         return self
 
 

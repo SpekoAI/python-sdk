@@ -146,7 +146,7 @@ def test_complete_sends_an_llm_request(client):
 def test_transcribe_sends_the_request_part_then_audio(client):
     route = respx.post(f"{ROUTER}/v1/stt/transcriptions").respond(json=router.TRANSCRIPTION)
     result = client.transcribe(
-        router.empty_wav(), language="en", diarization=True, keywords=["Speko"]
+        router.empty_wav(), language="en"
     )
     assert result.text == "hello world"
     request = route.calls.last.request
@@ -156,7 +156,8 @@ def test_transcribe_sends_the_request_part_then_audio(client):
     assert request_at < audio_at
     part = raw[request_at:audio_at]
     payload = json.loads(part[part.index(b"{") : part.rindex(b"}") + 1])
-    assert payload == {"language": "en", "options": {"diarization": True, "keywords": ["Speko"]}}
+    # The router refuses any transcription option on this route, so none is sent.
+    assert payload == {"language": "en"}
     assert validate(payload, named("TranscriptionRequest")) == []
     assert request.headers["idempotency-key"]
 

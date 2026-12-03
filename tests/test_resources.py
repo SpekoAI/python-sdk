@@ -609,7 +609,7 @@ def test_kyb_flow(speko):
     overview = speko.phone_numbers.get_kyb()
     assert overview.status == "missing"
     assert overview.submission_mode == "manual"
-    assert overview.required_attestation.terms_version == "2026-10"
+    assert overview.required_attestation.terms_version == "2026-08-22"
 
     submission = {
         "id": "kyb_1",

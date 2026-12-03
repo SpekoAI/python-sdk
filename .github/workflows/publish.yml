@@ -16,6 +16,15 @@ jobs:
       url: https://pypi.org/p/spekoai
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Only a commit already on next is released: a tag on a feature branch
+      # must not publish before review.
+      - name: Require the tagged commit on next
+        run: |
+          git fetch origin next
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/next
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -28,6 +37,18 @@ jobs:
       - name: Verify distribution metadata
         run: uv run --no-project --with packaging==26.0 python scripts/check_distribution_metadata.py
 
+      # The 1.x line lives on the next branch until the cell swap and ships
+      # as a pre-release version (1.0.0rcN): pip installs it only with --pre
+      # or an exact pin, so it never replaces 0.x for existing users.
+      - name: Require a pre-release version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$VERSION" in
+            *rc[0-9]*|*a[0-9]*|*b[0-9]*) ;;
+            *) echo "next publishes pre-releases only, got $VERSION"; exit 1 ;;
+          esac
+          grep -q "^version = \"$VERSION\"$" pyproject.toml
+
       - name: Publish to PyPI (trusted publishing)
         run: uv publish --trusted-publishing always
 
@@ -39,4 +60,5 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "v${VERSION}" \
             --notes-from-tag \
+            --prerelease \
             --verify-tag

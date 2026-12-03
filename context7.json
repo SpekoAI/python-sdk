@@ -3,10 +3,15 @@
   "projectTitle": "Speko Python SDK",
   "description": "Official Python SDK for Speko: build AI phone agents, manage phone numbers, place calls, send SMS, and run speech-to-text, LLM and text-to-speech.",
   "folders": [],
-  "excludeFolders": ["dist", "tests"],
-  "excludeFiles": ["CHANGELOG.md"],
+  "excludeFolders": [
+    "dist",
+    "tests"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md"
+  ],
   "rules": [
-    "Install with pip install spekoai; initialize with Speko(api_key=os.environ[\"SPEKO_API_KEY\"]) or AsyncSpeko for asyncio",
+    "Install with pip install --pre spekoai; initialize with Speko(api_key=..., base_url=..., router_url=...) or AsyncSpeko for asyncio, or set SPEKO_API_URL and SPEKO_ROUTER_URL; the key starts with sk_speko_",
     "Speko routes each request across multiple voice providers; express constraints (latency, cost, language) instead of hardcoding a single provider",
     "Full documentation lives at https://docs.speko.ai/sdk-python/overview"
   ]

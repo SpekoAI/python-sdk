@@ -9,20 +9,18 @@ import httpx
 from spekoai._http import dump_params, path_id, raise_for_status
 from spekoai.models import (
     BlindTransferParams,
-    CallDetail,
+    Call,
     CallEvent,
     CallListenCredentials,
     CallRecording,
     CallReport,
-    CallTransfer,
-    CallTransferResponse,
+    CallReportPending,
     CancelWarmTransferParams,
-    CompleteWarmTransferParams,
     EndCallResult,
-    FinalizeCallReportParams,
     FinalizeCallReportResult,
     SendCallMessageParams,
     SendCallMessageResult,
+    WarmTransfer,
     WarmTransferParams,
     WebJoinParams,
     WebJoinResult,
@@ -30,21 +28,26 @@ from spekoai.models import (
 
 BlindTransferInput = Union[BlindTransferParams, dict[str, Any]]
 WarmTransferInput = Union[WarmTransferParams, dict[str, Any]]
-CompleteWarmInput = Union[CompleteWarmTransferParams, dict[str, Any], None]
 CancelWarmInput = Union[CancelWarmTransferParams, dict[str, Any], None]
-FinalizeInput = Union[FinalizeCallReportParams, dict[str, Any], None]
 WebJoinInput = Union[WebJoinParams, dict[str, Any], None]
 SendMessageInput = Union[SendCallMessageParams, dict[str, Any]]
+
+
+def _finalize_result(resp: httpx.Response) -> FinalizeCallReportResult:
+    data = resp.json()
+    if resp.status_code == 202 or data.get("status") == "pending":
+        return CallReportPending.model_validate(data)
+    return CallReport.model_validate(data)
 
 
 class CallsResource:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
 
-    def get(self, call_id: str) -> CallDetail:
+    def get(self, call_id: str) -> Call:
         resp = self._client.get(f"/v1/calls/{path_id(call_id)}")
         raise_for_status(resp)
-        return CallDetail.model_validate(resp.json())
+        return Call.model_validate(resp.json())
 
     def events(self, call_id: str) -> list[CallEvent]:
         resp = self._client.get(f"/v1/calls/{path_id(call_id)}/events")
@@ -56,13 +59,13 @@ class CallsResource:
         raise_for_status(resp)
         return CallReport.model_validate(resp.json())
 
-    def finalize_report(
-        self, call_id: str, params: FinalizeInput = None
-    ) -> FinalizeCallReportResult:
-        body = dump_params(params, FinalizeCallReportParams) if params else {}
-        resp = self._client.post(f"/v1/calls/{path_id(call_id)}/report/finalize", json=body)
+    def finalize_report(self, call_id: str) -> FinalizeCallReportResult:
+        """Return the report if it exists, else CallReportPending (HTTP 202)
+        with available_at, when the post-call job is due. It does not start
+        or hurry that job."""
+        resp = self._client.post(f"/v1/calls/{path_id(call_id)}/report/finalize", json={})
         raise_for_status(resp)
-        return FinalizeCallReportResult.model_validate(resp.json())
+        return _finalize_result(resp)
 
     def recording(self, call_id: str) -> CallRecording:
         resp = self._client.get(f"/v1/calls/{path_id(call_id)}/recording")
@@ -106,11 +109,15 @@ class CallsResource:
         raise_for_status(resp)
         return CallListenCredentials.model_validate(resp.json())
 
-    def end(self, call_id: str) -> EndCallResult:
+    def end(self, session_id: str) -> EndCallResult:
         """End a live call now (kill switch): tears the room down, which
-        hangs up every leg. Returns ``status='ending'`` once teardown was
-        requested, or ``status='already_ended'`` if the call was over."""
-        resp = self._client.post(f"/v1/calls/{path_id(call_id)}/end", json={})
+        hangs up every leg. Takes the session id (``VoiceDialResult.session_id``,
+        ``Call.session_id``), not the telephony ``call_id``: the cell ends
+        sessions and answers 404 for a telephony id. Returns
+        ``status='ending'`` once teardown was requested, ``'ended'`` when the
+        session had nothing to tear down, or ``'already_ended'`` if the call
+        was over."""
+        resp = self._client.post(f"/v1/calls/{path_id(session_id)}/end", json={})
         raise_for_status(resp)
         return EndCallResult.model_validate(resp.json())
 
@@ -129,53 +136,53 @@ class CallsResource:
         raise_for_status(resp)
         return SendCallMessageResult.model_validate(resp.json())
 
-    def blind_transfer(self, call_id: str, params: BlindTransferInput) -> CallTransfer:
+    def blind_transfer(self, call_id: str, params: BlindTransferInput) -> Call:
         resp = self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/blind",
             json=dump_params(params, BlindTransferParams),
         )
         raise_for_status(resp)
-        return CallTransfer.model_validate(resp.json())
+        return Call.model_validate(resp.json())
 
-    def warm_transfer(self, call_id: str, params: WarmTransferInput) -> CallTransferResponse:
+    def warm_transfer(self, call_id: str, params: WarmTransferInput) -> WarmTransfer:
         resp = self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/warm",
             json=dump_params(params, WarmTransferParams),
         )
         raise_for_status(resp)
-        return CallTransferResponse.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())
 
     def complete_warm_transfer(
-        self, call_id: str, transfer_id: str, params: CompleteWarmInput = None
-    ) -> CallTransfer:
-        body = dump_params(params, CompleteWarmTransferParams) if params else {}
+        self, call_id: str, transfer_id: str
+    ) -> WarmTransfer:
+        body: dict[str, Any] = {}
         resp = self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/{path_id(transfer_id)}/complete",
             json=body,
         )
         raise_for_status(resp)
-        return CallTransfer.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())
 
     def cancel_warm_transfer(
         self, call_id: str, transfer_id: str, params: CancelWarmInput = None
-    ) -> CallTransferResponse:
+    ) -> WarmTransfer:
         body = dump_params(params, CancelWarmTransferParams) if params else {}
         resp = self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/{path_id(transfer_id)}/cancel",
             json=body,
         )
         raise_for_status(resp)
-        return CallTransferResponse.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())
 
 
 class AsyncCallsResource:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
 
-    async def get(self, call_id: str) -> CallDetail:
+    async def get(self, call_id: str) -> Call:
         resp = await self._client.get(f"/v1/calls/{path_id(call_id)}")
         raise_for_status(resp)
-        return CallDetail.model_validate(resp.json())
+        return Call.model_validate(resp.json())
 
     async def events(self, call_id: str) -> list[CallEvent]:
         resp = await self._client.get(f"/v1/calls/{path_id(call_id)}/events")
@@ -187,13 +194,10 @@ class AsyncCallsResource:
         raise_for_status(resp)
         return CallReport.model_validate(resp.json())
 
-    async def finalize_report(
-        self, call_id: str, params: FinalizeInput = None
-    ) -> FinalizeCallReportResult:
-        body = dump_params(params, FinalizeCallReportParams) if params else {}
-        resp = await self._client.post(f"/v1/calls/{path_id(call_id)}/report/finalize", json=body)
+    async def finalize_report(self, call_id: str) -> FinalizeCallReportResult:
+        resp = await self._client.post(f"/v1/calls/{path_id(call_id)}/report/finalize", json={})
         raise_for_status(resp)
-        return FinalizeCallReportResult.model_validate(resp.json())
+        return _finalize_result(resp)
 
     async def recording(self, call_id: str) -> CallRecording:
         resp = await self._client.get(f"/v1/calls/{path_id(call_id)}/recording")
@@ -211,8 +215,9 @@ class AsyncCallsResource:
         raise_for_status(resp)
         return CallListenCredentials.model_validate(resp.json())
 
-    async def end(self, call_id: str) -> EndCallResult:
-        resp = await self._client.post(f"/v1/calls/{path_id(call_id)}/end", json={})
+    async def end(self, session_id: str) -> EndCallResult:
+        """See CallsResource.end: takes the session id, not the telephony call_id."""
+        resp = await self._client.post(f"/v1/calls/{path_id(session_id)}/end", json={})
         raise_for_status(resp)
         return EndCallResult.model_validate(resp.json())
 
@@ -224,42 +229,42 @@ class AsyncCallsResource:
         raise_for_status(resp)
         return SendCallMessageResult.model_validate(resp.json())
 
-    async def blind_transfer(self, call_id: str, params: BlindTransferInput) -> CallTransfer:
+    async def blind_transfer(self, call_id: str, params: BlindTransferInput) -> Call:
         resp = await self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/blind",
             json=dump_params(params, BlindTransferParams),
         )
         raise_for_status(resp)
-        return CallTransfer.model_validate(resp.json())
+        return Call.model_validate(resp.json())
 
     async def warm_transfer(
         self, call_id: str, params: WarmTransferInput
-    ) -> CallTransferResponse:
+    ) -> WarmTransfer:
         resp = await self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/warm",
             json=dump_params(params, WarmTransferParams),
         )
         raise_for_status(resp)
-        return CallTransferResponse.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())
 
     async def complete_warm_transfer(
-        self, call_id: str, transfer_id: str, params: CompleteWarmInput = None
-    ) -> CallTransfer:
-        body = dump_params(params, CompleteWarmTransferParams) if params else {}
+        self, call_id: str, transfer_id: str
+    ) -> WarmTransfer:
+        body: dict[str, Any] = {}
         resp = await self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/{path_id(transfer_id)}/complete",
             json=body,
         )
         raise_for_status(resp)
-        return CallTransfer.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())
 
     async def cancel_warm_transfer(
         self, call_id: str, transfer_id: str, params: CancelWarmInput = None
-    ) -> CallTransferResponse:
+    ) -> WarmTransfer:
         body = dump_params(params, CancelWarmTransferParams) if params else {}
         resp = await self._client.post(
             f"/v1/calls/{path_id(call_id)}/transfers/{path_id(transfer_id)}/cancel",
             json=body,
         )
         raise_for_status(resp)
-        return CallTransferResponse.model_validate(resp.json())
+        return WarmTransfer.model_validate(resp.json())

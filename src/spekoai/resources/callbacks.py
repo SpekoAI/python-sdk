@@ -36,7 +36,7 @@ class CallbacksResource:
             params=query_string(
                 {
                     "status": status,
-                    "source_session_id": source_session_id,
+                    "sourceSessionId": source_session_id,
                     "limit": limit,
                 }
             ),
@@ -79,7 +79,7 @@ class AsyncCallbacksResource:
             params=query_string(
                 {
                     "status": status,
-                    "source_session_id": source_session_id,
+                    "sourceSessionId": source_session_id,
                     "limit": limit,
                 }
             ),

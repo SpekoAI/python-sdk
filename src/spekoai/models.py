@@ -2,27 +2,21 @@
 
 Most models serialize/validate using camelCase aliases to match the wire
 protocol, while exposing snake_case attributes on the Python side
-(``_SpekoModel``). A handful of endpoints (calls, callbacks, call events,
-transfers) serialize snake_case on the wire — those models subclass
-``_SpekoSnakeModel`` and their field names match the wire directly.
+(``_SpekoModel``). The router's models, call reports and a few others are
+snake_case on the wire: those subclass ``_SpekoSnakeModel`` and their field
+names match the wire directly.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from pydantic.alias_generators import to_camel
 
 OptimizeFor = Literal["balanced", "accuracy", "latency", "cost"]
-ProviderModality = Literal["stt", "llm", "tts"]
-ChatRole = Literal["system", "user", "assistant", "tool"]
 KeySource = Literal["BYOK", "MANAGED"]
-# How a usage line bills: the per-minute call rate, an add-on charged on top
-# of it, covered by the minute, absorbed by Speko, or run on the customer's key.
-ChargeKind = Literal["minutes", "add_on", "included", "free", "byok"]
 CreditLedgerKind = Literal["grant", "debit", "topup", "refund", "adjustment"]
-ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh"]
 
 
 class _SpekoModel(BaseModel):
@@ -62,47 +56,15 @@ class RoutingIntent(_SpekoModel):
     """Routing signal for the Speko router.
 
     - ``language``: BCP-47 tag, e.g. ``"en"`` or ``"es-MX"``.
-    - ``region``: optional region for streaming-provider rankings
-      (e.g. ``"us-east4"``, ``"eu-west1"``). Defaults server-side to
-      ``"global"``, which surfaces region-agnostic (batch) benchmark rows.
-      Set this when latency to a specific geography matters — STT/TTS
-      rankings differ per region.
     - ``optimize_for``: preset that biases the weighted score.
     """
 
     language: str
-    region: Optional[str] = None
     optimize_for: Optional[OptimizeFor] = None
 
 
 # --- Chat / tools -------------------------------------------------------------
 
-
-class ChatToolCall(_SpekoModel):
-    """One LLM-emitted tool invocation.
-
-    ``args`` is a JSON-encoded string (LLMs may stream partial JSON; the
-    proxy guarantees a complete, parseable string).
-    """
-
-    id: str
-    name: str
-    args: str
-
-
-class ChatMessage(_SpekoModel):
-    role: ChatRole
-    content: str
-    # Present on role='assistant' when the model invoked one or more tools.
-    tool_calls: Optional[list[ChatToolCall]] = None
-    # Required on role='tool' — pairs with the id from a prior assistant tool_calls[].
-    tool_call_id: Optional[str] = None
-    # Present on role='tool' when the tool execution failed. The proxy
-    # translates to provider-native error signals so the LLM sees the failure.
-    is_error: Optional[bool] = None
-
-
-ChatToolExecutionMode = Literal["inline", "webhook", "builtin", "integration"]
 
 # Spoken lead-in behavior before a server-executed tool runs. `auto` lets the
 # gateway decide from the tool's recent execution durations; `always` forces a
@@ -163,133 +125,204 @@ class ChatToolSourceIntegration(_SpekoModel):
     config: Optional[Any] = None
 
 
-ChatToolSource = Union[
-    ChatToolSourceInline,
-    ChatToolSourceWebhook,
-    ChatToolSourceBuiltin,
-    ChatToolSourceIntegration,
-]
+
+# --- Router: speech and LLM ----------------------------------------------------
+# Wire shapes from SpekoAI/gateway relayapi/openapi.json, the contract the
+# router serves. Field names are the wire's (snake_case).
+
+RoutingMode = Literal["auto", "explicit"]
+RoutingObjective = Literal["balanced", "quality", "latency", "cost"]
+StopReason = Literal["stop", "max_output_tokens", "tool_call"]
+# Vendor settings, namespaced by provider: {"cartesia": {"normalization": "auto"}}.
+ProviderOptions = dict[str, dict[str, Union[bool, int, float, str]]]
 
 
-class ChatTool(_SpekoModel):
-    """Tool definition exposed to the LLM. ``parameters`` is a JSON Schema
-    (draft-7) object.
+class Routing(_SpekoSnakeModel):
+    """How the router picks a provider. Omitted entirely, routing means mode
+    "auto" with objective "balanced"; given, mode is required.
 
-    ``execution_mode`` and ``source`` are optional and back-compat: omitting
-    both preserves inline behavior (the caller runs the tool). Set
-    ``execution_mode='webhook'`` with a matching webhook/integration source
-    to opt into server-managed execution.
-    """
+    mode "auto" takes objective, allow_providers and deny_providers. mode
+    "explicit" takes model (required; "provider/model" or with provider) and
+    provider. The router refuses a field of the other mode, so only the
+    chosen mode's fields are sent."""
 
-    name: str
-    description: str
-    parameters: dict[str, Any]
-    execution_mode: Optional[ChatToolExecutionMode] = None
-    source: Optional[ChatToolSource] = None
-    # Spoken lead-in behavior before this tool executes. Defaults to `auto`
-    # for registered tools.
-    pre_tool_speech: Optional[ChatToolPreToolSpeech] = None
+    mode: RoutingMode
+    objective: Optional[RoutingObjective] = None
+    allow_providers: Optional[list[str]] = None
+    deny_providers: Optional[list[str]] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _explicit_needs_model(self) -> "Routing":
+        if self.mode == "explicit":
+            prefix, slash, rest = (self.model or "").partition("/")
+            combined = bool(slash and prefix.strip() and rest.strip())
+            # The router takes the provider from the model prefix only when the
+            # provider field is absent or empty; any other provider must be real.
+            given = self.provider not in (None, "")
+            provider_ok = bool((self.provider or "").strip()) if given else combined
+            if not (self.model or "").strip() or not provider_ok:
+                raise ValueError(
+                    'routing mode "explicit" requires provider and model, or model "provider/model"'
+                )
+        return self
 
 
-ChatToolChoiceFunctionName = dict[str, Any]
-# 'auto' | 'none' | 'required' | {'type': 'function', 'function': {'name': ...}}
-ChatToolChoice = Union[Literal["auto", "none", "required"], dict[str, Any]]
+class Route(_SpekoSnakeModel):
+    provider: str
+    model: str
+    region: str
+    attempt_id: str
 
 
-# --- Transcribe -------------------------------------------------------------
+class RouterUsage(_SpekoSnakeModel):
+    """Units the router measured. Which fields appear depends on the route."""
+
+    duration_ms: Optional[int] = None
+    characters: Optional[int] = None
+    input_tokens: Optional[int] = None
+    cached_input_tokens: Optional[int] = None
+    cache_write_5m_tokens: Optional[int] = None
+    cache_write_1h_tokens: Optional[int] = None
+    incomplete: Optional[bool] = None
+    output_tokens: Optional[int] = None
+    reasoning_tokens: Optional[int] = None
+    tool_calls: Optional[int] = None
 
 
-class SttOptions(_SpekoModel):
-    """Provider-facing STT overrides. Routing continues to use the intent
-    language; ``language`` here only changes the provider's STT stream."""
+class TranscriptWord(_SpekoSnakeModel):
+    text: str
+    start_ms: int
+    end_ms: int
+    speaker: Optional[str] = None
 
-    keywords: Optional[list[str]] = None
-    # Free-text transcription context (domain, names, expected phrases), up to
-    # 2000 chars. Honored only by prompt-capable STT models; others ignore it.
-    # Same field as ``AgentSttOptions.prompt`` — per-call value overrides the
-    # agent's on ``voice.dial``.
-    prompt: Optional[str] = None
+
+class TranscriptSegment(_SpekoSnakeModel):
+    text: str
+    start_ms: int
+    end_ms: int
+    speaker: Optional[str] = None
     language: Optional[str] = None
 
 
-class TranscribeWarning(_SpekoModel):
-    """A caveat the server attached to a transcription.
+class TranscribeResult(_SpekoSnakeModel):
+    """The answer of POST /v1/stt/transcriptions."""
 
-    ``transcript_truncated`` means the provider stopped before the end of the
-    audio, so speech after the cut is missing. ``kind`` stays an open string so
-    a kind added by a newer server still parses.
-    """
-
-    kind: str
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    param: Optional[str] = None
-    reason: Optional[str] = None
-    message: Optional[str] = None
-
-
-class TranscribeResult(_SpekoModel):
     text: str
-    provider: str
-    model: str
-    confidence: Optional[float] = None
-    failover_count: int = 0
-    scores_run_id: Optional[str] = None
-    # Present only when the server attached at least one warning. Check for
-    # ``transcript_truncated`` before treating ``text`` as the whole recording.
-    warnings: Optional[list[TranscribeWarning]] = None
+    segments: Optional[list[TranscriptSegment]] = None
+    words: Optional[list[TranscriptWord]] = None
+    translation: Optional[str] = None
+    route: Route
+    usage: RouterUsage
 
 
-class TranscribeStreamMeta(_SpekoModel):
-    type: Literal["meta"] = "meta"
-    provider: str
-    model: str
-    failover_count: int = 0
-    scores_run_id: Optional[str] = None
+class AudioConfig(_SpekoSnakeModel):
+    """The output format synthesize returns, exactly."""
+
+    encoding: Literal["pcm_s16le", "opus"]
+    # 8000 to 192000.
+    sample_rate_hz: int
+    # 1 to 8.
+    channels: int
 
 
-class TranscribeStreamTranscript(_SpekoModel):
-    type: Literal["transcript"] = "transcript"
-    text: str
-    is_final: bool = False
-    confidence: Optional[float] = None
-
-
-class TranscribeStreamDone(TranscribeResult):
-    type: Literal["done"] = "done"
-
-
-class StreamError(_SpekoModel):
-    type: Literal["error"] = "error"
-    error: str
-    code: str = "STREAM_ERROR"
-
-
-TranscribeStreamEvent = Union[
-    TranscribeStreamMeta,
-    TranscribeStreamTranscript,
-    TranscribeStreamDone,
-    StreamError,
-]
-
-
-# --- Synthesize -------------------------------------------------------------
-
-
-class SynthesizeResult(_SpekoModel):
-    """Result of a synthesize call.
-
-    ``audio`` holds the raw bytes. The format depends on the chosen
-    provider — check ``content_type`` (ElevenLabs returns
-    ``audio/mpeg``; Cartesia returns ``audio/pcm;rate=24000``).
-    """
+class SynthesizeResult(_SpekoSnakeModel):
+    """Raw audio in the requested format, and the route from the response headers."""
 
     audio: bytes
-    content_type: str
-    provider: str
-    model: str
-    failover_count: int = 0
-    scores_run_id: Optional[str] = None
+    content_type: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    region: Optional[str] = None
+    request_id: Optional[str] = None
+    attempt_id: Optional[str] = None
+    # Characters billed (Speko-Usage-Characters).
+    characters: Optional[int] = None
+
+
+class ContentPart(_SpekoSnakeModel):
+    type: Literal["text"] = "text"
+    text: str
+
+
+class MessageItem(_SpekoSnakeModel):
+    type: Literal["message"] = "message"
+    role: Literal["system", "user", "assistant"]
+    content: list[ContentPart]
+
+
+class FunctionCallItem(_SpekoSnakeModel):
+    type: Literal["function_call"] = "function_call"
+    call_id: str
+    name: str
+    # JSON-encoded arguments.
+    arguments: str
+
+
+class FunctionResultItem(_SpekoSnakeModel):
+    type: Literal["function_result"] = "function_result"
+    call_id: str
+    result: Optional[str] = None
+
+
+class StructuredJsonItem(_SpekoSnakeModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    type: Literal["structured_json"] = "structured_json"
+    json_: Any = Field(alias="json")
+
+
+# History items: resend the whole conversation on every request.
+InputItem = Union[MessageItem, FunctionCallItem, FunctionResultItem]
+OutputItem = Union[MessageItem, FunctionCallItem, StructuredJsonItem]
+
+
+class FunctionTool(_SpekoSnakeModel):
+    """A tool the model may call. Your code runs it and sends a function_result item."""
+
+    name: str
+    description: Optional[str] = None
+    # JSON Schema of the arguments.
+    parameters: Optional[Any] = None
+
+
+class ResponseFormat(_SpekoSnakeModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    type: Literal["json_schema"] = "json_schema"
+    name: str
+    schema_: Any = Field(alias="schema")
+    strict: Optional[bool] = None
+
+
+class CompleteResult(_SpekoSnakeModel):
+    """The answer of POST /v1/llm/responses."""
+
+    id: str
+    route: Route
+    output: list[OutputItem]
+    stop_reason: StopReason
+    usage: RouterUsage
+
+
+class CompleteStreamEvent(_SpekoSnakeModel):
+    """One server-sent event of a streamed response.
+
+    type is the event name: response.created, response.item.added,
+    response.text.delta, response.function_call_arguments.delta,
+    response.item.completed or response.completed. The other fields are the
+    event's data. Every stream ends with one response.completed; an error
+    event raises SpekoApiError instead.
+    """
+
+    type: str
+    response_id: Optional[str] = None
+    output_index: Optional[int] = None
+    item: Optional[dict[str, Any]] = None
+    delta: Optional[str] = None
+    stop_reason: Optional[StopReason] = None
+    usage: Optional[RouterUsage] = None
 
 
 # --- Voices (TTS catalog) ---------------------------------------------------
@@ -321,76 +354,13 @@ class VoicesListResult(_SpekoModel):
     providers: list[VoicesProviderEntry]
 
 
-# --- Complete (LLM) ---------------------------------------------------------
-
-
-class CompleteUsage(_SpekoModel):
-    prompt_tokens: int
-    completion_tokens: int
-
-
-class CompleteResult(_SpekoModel):
-    text: str
-    provider: str
-    model: str
-    usage: CompleteUsage
-    failover_count: int = 0
-    scores_run_id: Optional[str] = None
-    # Present when the LLM invoked tools instead of (or in addition to)
-    # emitting text.
-    tool_calls: Optional[list[ChatToolCall]] = None
-
-
-class CompleteStreamMeta(_SpekoModel):
-    type: Literal["meta"] = "meta"
-    provider: str
-    model: str
-    failover_count: int = 0
-    total_failover_count: int = 0
-    scores_run_id: Optional[str] = None
-    hop: int = 0
-
-
-class CompleteStreamDelta(_SpekoModel):
-    type: Literal["delta"] = "delta"
-    text: str
-
-
-class CompleteStreamToolCall(ChatToolCall):
-    type: Literal["tool_call"] = "tool_call"
-
-
-class CompleteStreamServerToolCall(_SpekoModel):
-    type: Literal["server_tool_call"] = "server_tool_call"
-    id: str
-    name: str
-    status: Literal["started", "completed", "failed"]
-
-
-class CompleteStreamDone(CompleteResult):
-    type: Literal["done"] = "done"
-
-
-CompleteStreamEvent = Union[
-    CompleteStreamMeta,
-    CompleteStreamDelta,
-    CompleteStreamToolCall,
-    CompleteStreamServerToolCall,
-    CompleteStreamDone,
-    StreamError,
-]
-
-
 # --- Usage ------------------------------------------------------------------
 
 
 class UsageByProvider(_SpekoModel):
     provider: str
-    # Never sent by the API; kept optional so older code reading it still loads.
-    type: ProviderModality | None = None
     metric: str
     key_source: KeySource
-    charge_kind: ChargeKind | None = None
     quantity: float
     cost: float
 
@@ -399,11 +369,6 @@ class UsageSummary(_SpekoModel):
     total_sessions: int
     total_minutes: float
     total_cost: float
-    # Cost of the per-minute call rate, and of everything charged on top of it.
-    minutes_cost: float | None = None
-    # Exact call seconds charged at the per-minute rate.
-    minutes_billed_seconds: float | None = None
-    add_on_cost: float | None = None
     breakdown: list[UsageByProvider]
     balance_usd: float
     currency: Literal["USD"]
@@ -435,111 +400,17 @@ class CreditLedgerPage(_SpekoModel):
     next_cursor: Optional[str] = None
 
 
-# --- Realtime (S2S) ---------------------------------------------------------
-
-RealtimeProvider = Literal["openai", "google", "xai"]
-
-
-class RealtimeToolSpec(_SpekoModel):
-    name: str
-    description: str
-    parameters: dict[str, Any]
-
-
-class RealtimeConnectParams(_SpekoModel):
-    """Parameters for opening an S2S realtime session.
-
-    Unlike cascade sessions, realtime bypasses both LiveKit and the Speko
-    media path. Speko mints a short-lived provider credential, then this SDK
-    connects directly to OpenAI Realtime, Gemini Live, or xAI Grok Voice.
-    """
-
-    # Persisted agent whose workspace webhook routes should receive
-    # lifecycle events.
-    agent_id: Optional[str] = None
-    provider: RealtimeProvider
-    model: str
-    voice: Optional[str] = None
-    system_prompt: Optional[str] = None
-    temperature: Optional[float] = None
-    input_sample_rate: Optional[Literal[16000, 24000]] = None
-    output_sample_rate: Optional[Literal[16000, 24000]] = None
-    tools: Optional[list[RealtimeToolSpec]] = None
-    # Exact-match attributes used only for workspace webhook routing.
-    # Requires agent_id.
-    webhook_tags: Optional[dict[str, str]] = None
-    metadata: Optional[dict[str, object]] = None
-    # Max session duration in seconds. Server-capped at 1800 (30 min).
-    ttl_seconds: Optional[int] = None
-    # Reuse this value when retrying an ambiguous POST /v1/sessions timeout.
-    # The SDK generates one when omitted.
-    idempotency_key: Optional[str] = None
-
-
-class RealtimeCredential(_SpekoModel):
-    kind: Literal["bearer"]
-    value: str
-    expires_at: str
-
-
-class RealtimeTelemetry(_SpekoModel):
-    endpoint: str
-    token: str
-    flush_interval_ms: int
-
-
-class RealtimeBillingAuthorization(_SpekoModel):
-    mode: Literal["direct_entitlement"]
-    state: Literal["estimated"]
-    maximum_amount_micros: str
-    currency: str
-    renewal_url: Optional[str] = None
-    renewable_until: Optional[str] = None
-
-
-class RealtimeReservation(_SpekoModel):
-    id: str
-    authorized_duration_seconds: int
-    lease_expires_at: str
-    billing: RealtimeBillingAuthorization
-
-
-class RealtimeProviderSession(_SpekoModel):
-    voice: Optional[str] = None
-    instructions: Optional[str] = None
-    temperature: Optional[float] = None
-    tools: Optional[list[RealtimeToolSpec]] = None
-
-
-class RealtimeSessionInfo(_SpekoModel):
-    """Raw response from POST /v1/sessions when mode == 's2s'."""
-
-    mode: Literal["s2s"]
-    transport: Literal["provider_direct"]
-    session_id: str
-    plan_id: str
-    attempt_id: str
-    provider: RealtimeProvider
-    model: str
-    adapter: Literal["openai.realtime.v1", "xai.realtime.v1", "google.live.v1"]
-    provider_transport: Literal["websocket", "webrtc"]
-    endpoint: str
-    sideband_url: Optional[str] = None
-    credential: RealtimeCredential
-    telemetry: RealtimeTelemetry
-    reservation: RealtimeReservation
-    session: Optional[RealtimeProviderSession] = None
-    input_sample_rate: Optional[Literal[16000, 24000]] = None
-    output_sample_rate: Optional[Literal[16000, 24000]] = None
-    expires_at: str
-
-
 # --- Voice (phone dial) -------------------------------------------------------
 
 
 class VoiceDialLlmOptions(_SpekoModel):
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+
+
+class VoiceDialSttOptions(_SpekoModel):
+    keywords: Optional[list[str]] = None
+    language: Optional[str] = None
 
 
 class VoiceDialTtsOptions(_SpekoModel):
@@ -651,7 +522,7 @@ class VoiceDialParams(_SpekoModel):
     tool_secrets: Optional[dict[str, str]] = None
     llm: Optional[VoiceDialLlmOptions] = None
     tts_options: Optional[VoiceDialTtsOptions] = None
-    stt_options: Optional[SttOptions] = None
+    stt_options: Optional[VoiceDialSttOptions] = None
     # Server-side wall-clock cap in seconds. Clamped server-side to 30s-4h.
     max_duration_seconds: Optional[int] = None
     # How long the call rings before it ends as a no-answer, in whole seconds
@@ -663,6 +534,13 @@ class VoiceDialParams(_SpekoModel):
     # only (400 HANDOFF_REQUIRES_AGENTLESS_CALL).
     handoff: Optional[VoiceDialHandoff] = None
     turn_handling: Optional[TurnHandling] = None
+    # "s2s" runs the call on a realtime (speech-to-speech) model; default is the
+    # agent's own run mode. A realtime call lasts at most 3,600 seconds and is
+    # refused with 400 REALTIME_UNAVAILABLE while no worker runs realtime,
+    # HANDOFF_UNAVAILABLE with handoff, CALL_BEHAVIOR_UNSUPPORTED with
+    # answering-machine settings it cannot honour, and
+    # FISH_LIVE3_PHONE_UNSUPPORTED on a Fish Live 3 agent.
+    run_mode: Optional[Literal["cascade", "s2s"]] = None
     telephony: Optional[TelephonyOptions] = None
     # Exact-match attributes used only for workspace webhook routing.
     # Requires agent_id.
@@ -673,11 +551,11 @@ class VoiceDialParams(_SpekoModel):
 
 class VoiceDialResult(_SpekoModel):
     session_id: str
-    call_control_id: str
+    # The telephony call; calls.get(call_id) reads it.
+    call_id: str
     room_name: str
-    # 'dialing' on a real call, 'dialing-stub' if managed telephony isn't
-    # configured.
-    status: Literal["dialing", "dialing-stub"]
+    # The caller's leg status.
+    status: str
     to: str
     from_: str = Field(alias="from")
 
@@ -697,9 +575,7 @@ class SessionSpeakerSegment(_SpekoModel):
 
 class SessionTranscriptEntry(_SpekoModel):
     """One turn from GET /v1/sessions/:id/transcript — the lightweight live
-    transcript poll. Note the camelCase wire keys: this endpoint's
-    serialization differs from the snake_case ``CallTranscriptEntry``
-    embedded in ``CallDetail``."""
+    transcript poll. Wire keys are camelCase."""
 
     id: str
     index: int
@@ -736,46 +612,11 @@ class SessionTranscript(_SpekoModel):
     timings: list[SessionTranscriptEntry] = Field(default_factory=list)
 
 
-class SessionStreamStatus(_SpekoModel):
-    type: Literal["status"] = "status"
-    status: str
-    ended_at: Optional[str] = None
-
-
-class SessionStreamTranscript(_SpekoModel):
-    type: Literal["transcript"] = "transcript"
-    turn: SessionTranscriptEntry
-
-
-class SessionStreamCallEvent(_SpekoModel):
-    type: Literal["event"] = "event"
-    event: CallEvent
-
-
-class SessionStreamEnd(_SpekoModel):
-    type: Literal["end"] = "end"
-    reason: Literal["session_ended"] = "session_ended"
-
-
-SessionStreamEvent = Union[
-    SessionStreamStatus,
-    SessionStreamTranscript,
-    SessionStreamCallEvent,
-    SessionStreamEnd,
-]
-
-
 # --- Phone numbers ------------------------------------------------------------
+# Wire shapes from platform-next apps/server/src/telephony/numbers.ts and
+# pbx-trunk.ts. Prices are micro-USD strings: "1000000" is 1 USD.
 
 PhoneNumberDirection = Literal["inbound", "outbound", "both"]
-PhoneNumberSource = Literal["managed", "sip_trunk"]
-PhoneNumberSmsAssignmentStatus = Literal[
-    "FAILED_ASSIGNMENT",
-    "PENDING_ASSIGNMENT",
-    "ASSIGNED",
-    "PENDING_UNASSIGNMENT",
-    "FAILED_UNASSIGNMENT",
-]
 
 
 class PhoneNumberSetupStatus(_SpekoModel):
@@ -783,11 +624,6 @@ class PhoneNumberSetupStatus(_SpekoModel):
     inbound_ready: bool
     outbound_ready: bool
     agent_ready: bool
-    forwarding_required: bool
-    # ``sip:<E.164>@<host>`` the carrier forwards inbound calls to when
-    # ``forwarding_required``; ``None`` otherwise (or on servers predating it).
-    forwarding_sip_uri: str | None = None
-    sip_connection_ready: bool
     issues: list[str]
 
 
@@ -795,113 +631,114 @@ class PhoneNumberRow(_SpekoModel):
     id: str
     organization_id: str
     e164: str
-    source: PhoneNumberSource
-    # Platform-neutral resource id for a platform-managed number.
-    provider_resource_id: Optional[str] = None
-    # Deprecated: use provider_resource_id.
-    telnyx_phone_number_id: Optional[str] = None
-    # Deprecated: LiveKit trunk IDs are internal and no longer exposed.
-    sip_trunk_id: Optional[str] = None
-    sip_connection_installation_id: Optional[str] = None
-    sip_provider_name: Optional[str] = None
     direction: PhoneNumberDirection
-    dispatch_metadata_template: Optional[dict[str, Any]] = None
-    label: Optional[str] = None
-    # Outbound caller name (CNAM) listed for this number; None when none.
-    caller_name: Optional[str] = None
-    # When caller_name last changed; carriers pick up a new name within ~72h.
-    caller_name_updated_at: Optional[str] = None
-    # Whether a caller name can be set: US local numbers bought through Speko.
-    caller_name_supported: bool = False
-    # What a caller hears when this number takes a voicemail; None when the
-    # number uses the workspace's greeting, or the built-in one.
-    voicemail_greeting: Optional[str] = None
-    sms10dlc_profile_id: Optional[str] = Field(default=None, alias="sms10dlcProfileId")
-    sms_campaign_id: Optional[str] = None
-    sms_assignment_status: Optional[PhoneNumberSmsAssignmentStatus] = None
-    sms_assignment_updated_at: Optional[str] = None
-    telnyx_messaging_profile_id: Optional[str] = None
-    sms_messaging_profile_status: Literal["pending", "ready", "failed"] = "pending"
-    sms_messaging_profile_updated_at: Optional[str] = None
-    sms_messaging_profile_error: Optional[str] = None
-    sms_automation_enabled: bool = False
-    # 1:1 link to a persisted agent. When set, inbound calls hydrate
-    # pipeline config from the agent row.
     agent_id: Optional[str] = None
+    # The broker inbound calls ring instead of an agent.
+    route_to_broker_id: Optional[str] = None
+    label: Optional[str] = None
+    # The number's own voicemail greeting; None uses the workspace's.
+    voicemail_greeting: Optional[str] = None
+    # The caller name the carrier confirmed.
+    caller_name: Optional[str] = None
+    # A caller name change is being sent.
+    caller_name_pending: bool = False
+    # Why the carrier refused the last caller name change.
+    caller_name_error: Optional[str] = None
     setup_status: PhoneNumberSetupStatus
-    next_charge_at: str
-    last_charged_at: Optional[str] = None
     suspended_at: Optional[str] = None
-    billing_suspended_at: Optional[str] = None
     compliance_suspended_at: Optional[str] = None
     suspension_reason: Optional[Literal["billing", "compliance"]] = None
+    # Monthly rent in micro-USD; None while the number is not rented.
+    monthly_price_micro_usd: Optional[str] = None
+    next_charge_at: Optional[str] = None
+    # A number suspended for unpaid rent is released at this time unless paid.
+    release_after: Optional[str] = None
     created_at: str
     updated_at: str
 
 
 class PhoneNumberCreateParams(_SpekoModel):
     e164: str
+    # ISO 3166-1 alpha-2 country the number was searched in; default US.
+    country: Optional[str] = None
     direction: Optional[PhoneNumberDirection] = None
-    # Dispatch metadata template (variables {{var}} resolved at dial).
-    dispatch_metadata_template: Optional[dict[str, Any]] = None
-    label: Optional[str] = None
-    # 1:1 link to an agent in the same org.
     agent_id: Optional[str] = None
+    label: Optional[str] = None
+    # Micro-USD strings from AvailablePhoneNumber. The order fails instead of
+    # charging a different price. Required when above_standard_price is true.
+    expected_setup_price_micro_usd: Optional[str] = None
+    expected_monthly_price_micro_usd: Optional[str] = None
 
 
-class PhoneNumberImportSipTrunkParams(_SpekoModel):
-    """Import a number carried on your own SIP trunk. Supply either
-    ``sip_connection_installation_id`` (preferred, productized SIP
-    connections) or the legacy ``sip_trunk_id``."""
+class PhoneNumberOrder(_SpekoModel):
+    """What phone_numbers.create returns: follow a pending order with get_order."""
+
+    id: str
+    status: Literal["pending", "completed", "failed"]
+    e164: str
+    setup_price_micro_usd: str
+    monthly_price_micro_usd: str
+    phone_number_id: Optional[str] = None
+    failure_reason: Optional[str] = None
+    created_at: str
+    completed_at: Optional[str] = None
+
+
+class PhoneNumberImportParams(_SpekoModel):
+    """Import a number your own PBX or SIP trunk carries."""
 
     e164: str
-    sip_connection_installation_id: Optional[str] = None
-    # Legacy LiveKit outbound trunk id. Ignored when
-    # sip_connection_installation_id is present.
-    sip_trunk_id: Optional[str] = None
-    # Optional provider/account label for display.
-    sip_provider_name: Optional[str] = None
-    direction: Optional[PhoneNumberDirection] = None
-    dispatch_metadata_template: Optional[dict[str, Any]] = None
-    label: Optional[str] = None
-    agent_id: Optional[str] = None
+    agent_id: str
+
+
+class PbxNumberVerification(_SpekoModel):
+    expires_at: str
+    attempts_left: int
+
+
+class PbxNumber(_SpekoModel):
+    id: str
+    e164: str
+    agent_id: str
+    route_to_broker_id: Optional[str] = None
+    verified: bool
+    verification: Optional[PbxNumberVerification] = None
 
 
 class PhoneNumberUpdateParams(_SpekoModel):
     direction: Optional[PhoneNumberDirection] = None
-    dispatch_metadata_template: Optional[dict[str, Any]] = None
     label: Optional[str] = None
     # Pass None explicitly to unlink, a string to relink.
     agent_id: Optional[str] = None
+    # Route inbound calls to a human broker's softphone instead of an agent;
+    # None stops. Setting it unlinks the agent.
+    route_to_broker_id: Optional[str] = None
+    # Whether a new SMS thread on the number starts with agent replies on.
     sms_automation_enabled: Optional[bool] = None
-    # Owner/admin-only outbound caller name (CNAM) for a US local number bought
-    # through Speko: letters, digits and spaces, at most 15 characters. Pass
-    # None explicitly (or "") to remove it.
+    # Owner/admin-only outbound caller name (CNAM): 1 to 15 letters, digits
+    # and spaces. Pass None explicitly to remove it.
     caller_name: Optional[str] = None
-    # What a caller hears when this number takes a voicemail, at most 500
-    # characters once spaces and line breaks are collapsed. Pass None
-    # explicitly (or "") to remove it and use the workspace's greeting.
+    # What a caller hears when this number takes a voicemail; pass None
+    # explicitly to use the workspace's greeting.
     voicemail_greeting: Optional[str] = None
-
-
-class AvailablePhoneNumberRegion(_SpekoModel):
-    state: Optional[str] = None
-    locality: Optional[str] = None
-    rate_center: Optional[str] = None
 
 
 class AvailablePhoneNumber(_SpekoModel):
     e164: str
-    friendly_name: str
-    monthly_cost_usd: float
-    upfront_cost_usd: float
-    features: list[str]
-    region: AvailablePhoneNumberRegion
+    country: str
+    locality: Optional[str] = None
+    region: Optional[str] = None
+    setup_price_micro_usd: str
+    monthly_price_micro_usd: str
+    # The carrier's price is above the plan's: a purchase must pass both
+    # expected prices.
+    above_standard_price: bool
+    # Already activated, so its first call works at once.
+    warm: bool
 
 
 PhoneNumberKybStatus = Literal["missing", "draft", "submitted", "approved", "rejected", "revoked"]
 PhoneNumberKybSubmissionStatus = Literal["draft", "submitted", "approved", "rejected", "revoked"]
-PhoneNumberKybSlackNotificationStatus = Literal["not_queued", "queued", "enqueue_failed"]
 
 
 class PhoneNumberKybAddress(_SpekoModel):
@@ -956,7 +793,6 @@ class PhoneNumberKybAttestationContract(_SpekoModel):
     version: str
     text: str
     terms_version: str
-    terms_url: str
 
 
 class PhoneNumberKybDraftParams(_SpekoModel):
@@ -969,7 +805,9 @@ class PhoneNumberKybSubmitParams(_SpekoModel):
     business_profile: PhoneNumberKybBusinessProfile
     authorized_representative: PhoneNumberKybAuthorizedRepresentative
     attestation_accepted: Literal[True]
-    attestation_version: Optional[str] = None
+    # The version get_kyb() returns in required_attestation, after the
+    # signer accepted that text.
+    attestation_version: str
 
 
 class PhoneNumberKybMinimalSubmitParams(_SpekoModel):
@@ -992,35 +830,34 @@ class PhoneNumberKybSubmission(_SpekoModel):
     terms_version: Optional[str] = None
     attested_at: Optional[str] = None
     access_hold_at: Optional[str] = None
-    access_hold_reason: Optional[Literal["rejected", "revoked"]] = None
+    access_hold_reason: Optional[str] = None
     submitted_by_user_id: Optional[str] = None
     submitted_by_email: Optional[str] = None
     submitted_by_api_key_id: Optional[str] = None
     submitted_at: Optional[str] = None
-    reviewer_user_id: Optional[str] = None
-    reviewer_email: Optional[str] = None
     reviewed_at: Optional[str] = None
     rejection_reason: Optional[str] = None
-    slack_notification_status: PhoneNumberKybSlackNotificationStatus
-    slack_notification_job_id: Optional[str] = None
-    slack_notification_error: Optional[str] = None
     created_at: str
     updated_at: str
 
 
-class PhoneNumberKybPrefill(_SpekoModel):
-    business_profile: PhoneNumberKybBusinessProfile
-    authorized_representative: PhoneNumberKybAuthorizedRepresentative
+class PhoneNumberKybComplianceHold(_SpekoModel):
+    reason: Literal["rejected", "revoked"]
+    since: str
+    rejection_reason: Optional[str] = None
 
 
 class PhoneNumberKybOverview(_SpekoModel):
     status: PhoneNumberKybStatus
+    submission_mode: Literal["manual", "automatic_oauth", "migration_exception"]
     submission: Optional[PhoneNumberKybSubmission] = None
-    prefill: Optional[PhoneNumberKybPrefill] = None
-    declaration_prefill: Optional[PhoneNumberKybDeclaration] = None
-    required_attestation: Optional[PhoneNumberKybAttestationContract] = None
-    attestation_required: Optional[bool] = None
-    compliance_access: Optional[Literal["enabled", "awaiting_attestation", "suspended"]] = None
+    declaration_prefill: PhoneNumberKybDeclaration
+    required_attestation: PhoneNumberKybAttestationContract
+    attestation_required: bool
+    compliance_access: Literal["enabled", "awaiting_attestation", "suspended"]
+    # The hold suspending the workspace's numbers, when compliance_access is
+    # "suspended".
+    compliance_hold: Optional[PhoneNumberKybComplianceHold] = None
 
 
 # --- Agents ---------------------------------------------------------------------
@@ -1498,66 +1335,88 @@ class AgentCallListPage(_SpekoSnakeModel):
 
 
 # --- Calls ----------------------------------------------------------------------
+# Wire shapes from platform-next apps/server/src/http/telephony.ts,
+# telephony/callbacks.ts and sessions/call-report.ts.
 
 
-class CallTranscriptEntry(_SpekoSnakeModel):
+class CallLeg(_SpekoModel):
     id: str
-    index: int
-    source: Literal["user", "agent", "system"]
-    text: str
-    started_at: str
+    direction: Literal["inbound", "outbound"]
+    role: Literal["primary", "transfer", "consult"]
+    status: str
+    to: str
+    from_: str = Field(alias="from")
+    transport: str
+    capability_revision: str
+    answered_at: Optional[str] = None
     ended_at: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    eou_ms: Optional[float] = None
-    llm_ttft_ms: Optional[float] = None
-    tts_ttfb_ms: Optional[float] = None
-    latency_status: Optional[Literal["partial", "complete", "interrupted", "error"]] = None
-    conversational_latency_ms: Optional[float] = None
+    end_reason: Optional[str] = None
+    billable_seconds: Optional[int] = None
+    charge_micro_usd: Optional[str] = None
 
 
-class CallTranscript(_SpekoSnakeModel):
-    entries: list[CallTranscriptEntry]
+class Call(_SpekoModel):
+    """GET /v1/calls/:id. Read the transcript with sessions.transcript(session_id),
+    the report with calls.report(id) and the recording with calls.recording(id)."""
 
-
-class CallCostLine(_SpekoModel):
-    provider: str
-    metric: str
-    quantity: float
-    key_source: KeySource
-    cost_micro_usd: str
-
-
-class CallReportWebhookDelivery(_SpekoModel):
-    endpoint_id: str
-    delivery_id: str
-    event_id: str
-    delivered: bool
-    status: Optional[int] = None
-    error: Optional[str] = None
-    created_at: str
-
-
-ScheduledCallbackStatus = Literal["scheduled", "dispatching", "dispatched", "cancelled", "failed"]
-
-
-class ScheduledCallback(_SpekoSnakeModel):
     id: str
-    organization_id: str
+    # The agent session; the id sessions.* takes. None on a call with no agent.
+    session_id: Optional[str] = None
+    direction: Literal["inbound", "outbound"]
+    agent_id: Optional[str] = None
+    status: Literal["active", "ended"]
+    created_at: str
+    ended_at: Optional[str] = None
+    legs: list[CallLeg]
+
+
+class CallEvent(_SpekoModel):
+    leg_id: str
+    source: Literal["carrier", "edge"]
+    type: str
+    occurred_at: str
+    # Whether the event changed the leg's state.
+    applied: bool
+
+
+class CallEventsResult(_SpekoModel):
+    events: list[CallEvent]
+
+
+class WarmTransfer(_SpekoModel):
+    id: str
+    call_id: str
+    mode: Literal["warm"]
+    to: str
+    status: Literal[
+        "dialing", "ringing", "bridging", "bridged", "cancelling", "cancelled", "failed", "ended"
+    ]
+    answered_at: Optional[str] = None
+    bridged_at: Optional[str] = None
+    ended_at: Optional[str] = None
+    end_reason: Optional[str] = None
+    created_at: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    # The next destination's transfer, when this one moved on.
+    next_transfer_id: Optional[str] = None
+    fallback: Optional[dict[str, Any]] = None
+
+
+ScheduledCallbackStatus = Literal["scheduled", "dispatched", "cancelled", "failed"]
+
+
+class ScheduledCallback(_SpekoModel):
+    id: str
     source_session_id: Optional[str] = None
     created_session_id: Optional[str] = None
     agent_id: Optional[str] = None
-    phone_number_id: Optional[str] = None
-    to_number: str
-    from_number: Optional[str] = None
+    to: str
+    from_: Optional[str] = Field(default=None, alias="from")
     scheduled_at: str
-    status: ScheduledCallbackStatus
+    status: str
     reason: Optional[str] = None
     instructions: Optional[str] = None
     summary: Optional[str] = None
-    pipeline_config: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
     failure_cause: Optional[str] = None
     attempted_at: Optional[str] = None
     dispatched_at: Optional[str] = None
@@ -1566,63 +1425,35 @@ class ScheduledCallback(_SpekoSnakeModel):
     updated_at: str
 
 
-class CallReportVoicemail(_SpekoSnakeModel):
-    """Machine detection and voicemail handling for a call.
-
-    ``delivery`` is the ``onMachine: leave_message`` result (``delivered``,
-    ``missing_message``, ``greeting_timeout``, ``playout_failed``,
-    ``call_ended`` when the far end hung up while the message played, or
-    ``not_attempted`` when the call ended before the message started).
-    """
-
-    detected: bool
-    amd_verdict: Optional[str] = None
-    delivery: Optional[str] = None
+class CallReportTranscript(_SpekoSnakeModel):
+    entries: list[Any] = Field(default_factory=list)
 
 
 class CallReport(_SpekoSnakeModel):
+    call_id: str
     session_id: str
-    organization_id: str
     summary: str
     outcome: str
-    # Whether anybody reached anybody, from what was recorded on the line:
-    # connected | no_answer | not_connected | no_response. ``outcome`` can read
-    # "completed" on a call nobody spoke on. None while open or on older reports.
-    contact: Optional[str] = None
+    outcome_label: Optional[str] = None
+    analysis_status: str
     structured_data: dict[str, Any] = Field(default_factory=dict)
-    custom_data: dict[str, Any] = Field(default_factory=dict)
-    transcript: CallTranscript
-    cost_micro_usd: str
-    cost_breakdown: list[CallCostLine] = Field(default_factory=list)
-    artifacts: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    scheduled_callback: Optional[dict[str, Any]] = None
-    # None on reports finalized before the field existed.
-    voicemail: Optional[CallReportVoicemail] = None
-    analysis_status: Literal["heuristic", "completed", "failed"]
-    analysis_provider: Optional[str] = None
-    analysis_model: Optional[str] = None
-    analysis_error: Optional[str] = None
-    analysis_completed_at: Optional[str] = None
-    # Canonical per-endpoint results; the singular post_call_webhook_* wire
-    # fields are deprecated aggregates and intentionally not modeled.
-    webhook_deliveries: list[CallReportWebhookDelivery] = Field(default_factory=list)
+    # Caller-defined extraction values, keyed by field name.
+    custom_data: Any = None
+    criteria_results: Any = None
+    transcript: CallReportTranscript
     created_at: str
-    updated_at: str
 
 
-class FinalizeCallReportParams(_SpekoModel):
-    force_analysis: Optional[bool] = None
-    retry_webhook: Optional[bool] = None
+class CallReportPending(_SpekoSnakeModel):
+    """finalize_report while the report is being built (HTTP 202)."""
 
-
-class FinalizeCallReportResult(_SpekoSnakeModel):
     session_id: str
-    summary: str
-    outcome: str
-    contact: Optional[str] = None
-    cost_micro_usd: str
-    webhook_deliveries: list[CallReportWebhookDelivery] = Field(default_factory=list)
+    status: Literal["pending"]
+    # When the report is due.
+    available_at: str
+
+
+FinalizeCallReportResult = Union[CallReport, CallReportPending]
 
 
 class CallRecording(_SpekoModel):
@@ -1648,9 +1479,9 @@ class WebJoinResult(_SpekoModel):
 
 
 class CallListenCredentials(WebJoinResult):
-    """What ``calls.listen()`` returns: a receive-only credential for one live
-    call. ``identity`` starts with ``listen-``. ``expires_at`` is 60 seconds
-    after the mint and limits new connections only."""
+    """What calls.listen() returns: a receive-only credential for one live
+    call. identity starts with "listen-". expires_at is 60 seconds after the
+    mint and limits new connections only."""
 
 
 CallMessageMode = Literal["respond", "context", "instruct"]
@@ -1676,102 +1507,34 @@ class SendCallMessageResult(_SpekoSnakeModel):
 
 class EndCallResult(_SpekoSnakeModel):
     ok: Literal[True]
-    # 'ending' when teardown was requested; 'already_ended' when the call
-    # was over.
-    status: Literal["ending", "already_ended"]
-    # ISO timestamp, present only with 'already_ended'.
+    # 'ending' when teardown was requested; 'ended' when the session had
+    # nothing to tear down; 'already_ended' when it was over.
+    status: Literal["ending", "ended", "already_ended"]
     ended_at: Optional[str] = None
-
-
-class CallEvent(_SpekoSnakeModel):
-    id: str
-    session_id: Optional[str] = None
-    organization_id: str
-    provider: str
-    event_type: str
-    status: Optional[str] = None
-    failure_cause: Optional[str] = None
-    sip_status_code: Optional[int] = None
-    sip_status: Optional[str] = None
-    occurred_at: str
-    payload: dict[str, Any] = Field(default_factory=dict)
-    created_at: str
-
-
-class CallTransfer(_SpekoSnakeModel):
-    id: str
-    session_id: str
-    organization_id: str
-    kind: Literal["blind", "warm"]
-    status: Literal["requested", "screening", "bridging", "completed", "failed", "cancelled"]
-    transfer_to: str
-    from_room_name: Optional[str] = None
-    consultation_room_name: Optional[str] = None
-    caller_participant_identity: Optional[str] = None
-    recipient_participant_identity: Optional[str] = None
-    outbound_trunk_id: Optional[str] = None
-    screening_prompt: Optional[str] = None
-    summary: Optional[str] = None
-    failure_cause: Optional[str] = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_at: str
-    updated_at: str
-    completed_at: Optional[str] = None
-
-
-class WarmTransferFallbackResult(_SpekoSnakeModel):
-    action: Literal["return_to_assistant", "take_message", "end_call"]
-    message: str
-    take_message_prompt: Optional[str] = None
-    hold_audio_url: Optional[str] = None
-    voicemail_detected: bool = False
-
-
-class CallTransferResponse(CallTransfer):
-    routing_attempts: Optional[list[Optional[CallTransfer]]] = None
-    next_transfer: Optional[CallTransfer] = None
-    fallback: Optional[WarmTransferFallbackResult] = None
-
-
-class CallDetail(_SpekoSnakeModel):
-    id: str
-    call_id: str
-    resource_uri: str
-    agent_id: Optional[str] = None
-    status: str
-    kind: str
-    room_name: Optional[str] = None
-    language: str
-    pipeline_config: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_at: str
-    updated_at: str
-    ended_at: Optional[str] = None
-    duration_seconds: Optional[float] = None
-    recording_status: Optional[str] = None
-    recording_duration_ms: Optional[float] = None
-    recording_resource_uri: str
-    report: Optional[CallReport] = None
-    transfers: list[CallTransfer] = Field(default_factory=list)
-    transcript: CallTranscript
-    span_tree: dict[str, Any] = Field(default_factory=dict)
 
 
 class BlindTransferParams(_SpekoModel):
+    # E.164 destination.
     to: str
-    participant_identity: Optional[str] = None
-    play_dialtone: Optional[bool] = None
-    ringing_timeout: Optional[float] = None
-    headers: Optional[dict[str, str]] = None
 
 
 class WarmTransferDestination(_SpekoModel):
     to: str
     label: Optional[str] = None
-    outbound_trunk_id: Optional[str] = None
+    # False bridges the party into the call when it answers, without the
+    # agent screening it first. Overrides the request-level screening.
+    screening: Optional[bool] = None
     screening_prompt: Optional[str] = None
     summary: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_null_screening(self, handler: Any) -> Any:
+        # The cell takes an absent key or a boolean; null is a 400.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("screening", False) is None:
+            data.pop("screening")
+        return data
 
 
 class WarmTransferFallback(_SpekoModel):
@@ -1784,32 +1547,42 @@ class WarmTransferFallback(_SpekoModel):
 class WarmTransferVoicemailDetection(_SpekoModel):
     mode: Optional[Literal["agent", "amd", "disabled"]] = None
     enabled: Optional[bool] = None
+    # 1 to 60.
     timeout_seconds: Optional[float] = None
 
 
 class WarmTransferParams(_SpekoModel):
     to: Optional[str] = None
+    # Tried in order (1 to 10), then fallback.
     destinations: Optional[list[WarmTransferDestination]] = None
     from_: Optional[str] = Field(default=None, alias="from")
-    participant_identity: Optional[str] = None
-    outbound_trunk_id: Optional[str] = None
+    # False bridges each destination in directly, without agent screening. A
+    # call that cannot screen is refused with WARM_TRANSFER_SCREENING_UNSUPPORTED
+    # unless this is False.
+    screening: Optional[bool] = None
     screening_prompt: Optional[str] = None
     summary: Optional[str] = None
+    # 1 to 120 seconds.
     ringing_timeout: Optional[float] = None
     wait_until_answered: Optional[bool] = None
     fallback: Optional[WarmTransferFallback] = None
     voicemail_detection: Optional[WarmTransferVoicemailDetection] = None
+    # Echoed on the transfer.
     metadata: Optional[dict[str, Any]] = None
 
-
-class CompleteWarmTransferParams(_SpekoModel):
-    recipient_participant_identity: Optional[str] = None
-    summary: Optional[str] = None
+    @model_serializer(mode="wrap")
+    def _omit_null_screening(self, handler: Any) -> Any:
+        # The cell takes an absent key or a boolean; null is a 400.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("screening", False) is None:
+            data.pop("screening")
+        return data
 
 
 class CancelWarmTransferParams(_SpekoModel):
     reason: Optional[str] = None
     summary: Optional[str] = None
+    # False stops the destination list, which then applies its fallback.
     try_next: Optional[bool] = None
     voicemail_detected: Optional[bool] = None
 

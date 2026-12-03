@@ -20,26 +20,56 @@ def path_id(value: str) -> str:
     return quote(value, safe="")
 
 
+def parse_error(data: Any, fallback: str) -> tuple[str, str, dict[str, Any]]:
+    """Read either error body: the API host's {"error": str, "code": str} or the
+    router's {"error": {"code", "message", "hint", "retryable", "request_id"}}.
+    Returns (message, code, details)."""
+    if not isinstance(data, dict):
+        return fallback, "UNKNOWN", {}
+    error = data.get("error")
+    if isinstance(error, dict):
+        details: dict[str, Any] = {}
+        if isinstance(error.get("hint"), str):
+            details["hint"] = error["hint"]
+        if isinstance(error.get("retryable"), bool):
+            details["retryable"] = error["retryable"]
+        if isinstance(error.get("request_id"), str):
+            details["request_id"] = error["request_id"]
+        message = error.get("message")
+        code = error.get("code")
+        return (
+            message if isinstance(message, str) else fallback,
+            code if isinstance(code, str) else "UNKNOWN",
+            details,
+        )
+    code = data.get("code")
+    return (
+        error if isinstance(error, str) else fallback,
+        code if isinstance(code, str) else "UNKNOWN",
+        {},
+    )
+
+
 def raise_for_status(resp: httpx.Response) -> None:
     if resp.status_code < 400:
         return
     try:
-        data = resp.json()
-        message = data.get("error", resp.text)
-        code = data.get("code", "UNKNOWN")
+        message, code, details = parse_error(resp.json(), resp.text or resp.reason_phrase)
     except Exception:
         try:
             message = resp.text or resp.reason_phrase
         except Exception:
             message = resp.reason_phrase
-        code = "UNKNOWN"
+        code, details = "UNKNOWN", {}
     if resp.status_code == 401:
-        raise SpekoAuthError(message)
+        raise SpekoAuthError(message, "AUTH_ERROR" if code == "UNKNOWN" else code, **details)
     if resp.status_code == 429:
         retry = resp.headers.get("Retry-After")
         retry_after = int(retry) if retry is not None and retry.isdigit() else None
-        raise SpekoRateLimitError(message, retry_after)
-    raise SpekoApiError(message, resp.status_code, code)
+        raise SpekoRateLimitError(
+            message, retry_after, "RATE_LIMITED" if code == "UNKNOWN" else code, **details
+        )
+    raise SpekoApiError(message, resp.status_code, code, **details)
 
 
 def raise_for_status_streamed(resp: httpx.Response) -> None:
@@ -84,34 +114,33 @@ def decode_sse_block_with_id(block: str) -> tuple[str, Optional[str], Any]:
     return event, event_id, data
 
 
+# An event is dispatched only at its blank line. A frame the connection cut
+# before that line is incomplete and is discarded, never parsed: a cut
+# response.completed must read as a truncated stream, not as the end.
 def iter_sse(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
     buffer = ""
     for chunk in chunks:
-        buffer += chunk
+        buffer = (buffer + chunk).replace("\r\n", "\n")
         while "\n\n" in buffer:
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():
                 yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
 
 
 async def aiter_sse(chunks: AsyncIterator[str]) -> AsyncIterator[tuple[str, Any]]:
     buffer = ""
     async for chunk in chunks:
-        buffer += chunk
+        buffer = (buffer + chunk).replace("\r\n", "\n")
         while "\n\n" in buffer:
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():
                 yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
 
 
 def iter_sse_with_id(chunks: Iterable[str]) -> Iterator[tuple[str, Optional[str], Any]]:
     buffer = ""
     for chunk in chunks:
-        buffer += chunk
+        buffer = (buffer + chunk).replace("\r\n", "\n")
         while "\n\n" in buffer:
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():
@@ -125,7 +154,7 @@ async def aiter_sse_with_id(
 ) -> AsyncIterator[tuple[str, Optional[str], Any]]:
     buffer = ""
     async for chunk in chunks:
-        buffer += chunk
+        buffer = (buffer + chunk).replace("\r\n", "\n")
         while "\n\n" in buffer:
             block, buffer = buffer.split("\n\n", 1)
             if block.strip():

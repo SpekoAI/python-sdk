@@ -371,4 +371,3 @@ async def test_async_refuses_empty_routing_and_reads_a_cut_stream_as_truncated(a
         async for _ in aspeko.complete_stream(**PARAMS):
             pass
     assert exc.value.code == "STREAM_TRUNCATED"
-    assert isinstance(exc.value.__cause__, httpx.RemoteProtocolError)

@@ -189,6 +189,8 @@ def test_routing_without_mode_or_explicit_without_model_is_refused():
         routing_wire({"mode": "explicit", "model": "gpt-5.2"})
     with pytest.raises(ValidationError):
         routing_wire({"mode": "Auto"})
+    with pytest.raises(ValidationError):
+        routing_wire({"mode": "explicit", "provider": " ", "model": "openai/gpt-5.2"})
     assert routing_wire({"mode": "explicit", "model": "openai/gpt-5.2"}) == {
         "mode": "explicit",
         "model": "openai/gpt-5.2",

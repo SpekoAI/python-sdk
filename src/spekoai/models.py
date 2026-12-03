@@ -158,7 +158,11 @@ class Routing(_SpekoSnakeModel):
         if self.mode == "explicit":
             prefix, slash, rest = (self.model or "").partition("/")
             combined = bool(slash and prefix.strip() and rest.strip())
-            if not (self.model or "").strip() or (not (self.provider or "").strip() and not combined):
+            # The router takes the provider from the model prefix only when the
+            # provider field is absent or empty; any other provider must be real.
+            given = self.provider not in (None, "")
+            provider_ok = bool((self.provider or "").strip()) if given else combined
+            if not (self.model or "").strip() or not provider_ok:
                 raise ValueError(
                     'routing mode "explicit" requires provider and model, or model "provider/model"'
                 )

@@ -438,16 +438,7 @@ def test_voice_dial_wire_shape(speko):
 
 @respx.mock
 def test_voice_dial_turn_handling_audio_options_wire_shape(speko):
-    route = respx.post(f"{BASE}/v1/sessions/phone").respond(
-        json={
-            "sessionId": "sess_2",
-            "callControlId": "cc_2",
-            "roomName": "room",
-            "status": "dialing",
-            "to": "+12015551234",
-            "from": "+16465550000",
-        }
-    )
+    route = respx.post(f"{BASE}/v1/sessions/phone").respond(json=cell.PHONE_SESSION)
     speko.voice.dial(
         {
             "to": "+12015551234",

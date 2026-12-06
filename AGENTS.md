@@ -40,4 +40,4 @@ Sign up at [platform.speko.dev](https://platform.speko.dev), mint a key at [plat
 
 ## Repo notes
 
-This repository is a read-mostly mirror of `packages/sdk-python` in the SpekoAI platform monorepo. Issues and PRs are welcome here; merged changes are synced back upstream automatically.
+This repository is a read-mostly mirror of `packages/sdk-python` in the Speko platform monorepo (SpekoAI/platform). Issues and PRs are welcome here; merged changes are synced back upstream automatically.

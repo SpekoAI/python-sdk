@@ -5,10 +5,10 @@ repository.
 
 ## How contributions flow
 
-`SpekoAI/python-sdk` is a public mirror of a package that lives inside an
-internal SpekoAI monorepo. When a PR is merged here, an automated workflow
-opens a follow-up PR in the monorepo to import the change; once that merges,
-the SDK's next release includes it.
+`SpekoAI/python-sdk` is a public mirror of a package that lives inside the
+internal Speko platform monorepo (SpekoAI/platform). When a PR is merged here,
+an automated workflow opens a follow-up PR in the monorepo to import the
+change; once that merges, the SDK's next release includes it.
 
 This means:
 

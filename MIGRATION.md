@@ -54,7 +54,7 @@ cell lifecycle event, and a setup failure after upgrade can report only
 
 | 0.x | Replacement |
 |---|---|
-| `agents.tools.list_chat_tools`, `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`; read an agent's tools with `agents.tools.list` |
+| `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`. `agents.tools.list_chat_tools` returns these definitions. |
 
 ## Platform resources (API host)
 

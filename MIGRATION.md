@@ -59,4 +59,4 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `phone_numbers.import_sip_trunk` | `import_number({"e164", "agent_id"})` returns `PbxNumber` |
 | `phone_numbers.get_kyb` | No `prefill`; adds `submission_mode`, `compliance_hold`; the attestation has no `terms_url` |
 | `phone_numbers.submit_kyb` | Both forms require `attestation_version`: the `required_attestation.version` from `get_kyb()`, after the signer accepted its text. A submitted declaration still needs approval before a purchase |
-| `usage.get` | No `minutes_cost`, `add_on_cost`, `minutes_billed_seconds`, `charge_kind` or `type` |
+| `usage.get` | `minutes_cost`, `add_on_cost`, `minutes_billed_seconds` and each breakdown line’s `charge_kind` are available when the cell returns them. |

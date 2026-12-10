@@ -91,7 +91,7 @@ async def araise_for_status_streamed(resp: httpx.Response) -> None:
 def decode_sse_block(block: str) -> tuple[str, Any]:
     event = "message"
     data_lines: list[str] = []
-    for line in block.splitlines():
+    for line in block.split("\n"):
         if line.startswith("event:"):
             event = line[len("event:") :].strip()
         elif line.startswith("data:"):
@@ -108,7 +108,7 @@ def decode_sse_block_with_id(block: str) -> tuple[str, Optional[str], Any]:
     """Decode an SSE frame while preserving its resumable ``id`` field."""
     event, data = decode_sse_block(block)
     event_id: Optional[str] = None
-    for line in block.splitlines():
+    for line in block.split("\n"):
         if line.startswith("id:"):
             event_id = line[len("id:") :].strip() or None
     return event, event_id, data

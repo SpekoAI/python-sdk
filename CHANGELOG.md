@@ -28,7 +28,7 @@ The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.m
 
 ### Removed
 
-- `connect_realtime`, `sessions.stream`, `phone_numbers.import_sip_trunk`.
+- `connect_realtime`, `phone_numbers.import_sip_trunk`.
 
 ## [0.2.5] - 2026-11-18
 

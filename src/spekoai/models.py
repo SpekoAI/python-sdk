@@ -639,6 +639,25 @@ class SessionTranscript(_SpekoModel):
     timings: list[SessionTranscriptEntry] = Field(default_factory=list)
 
 
+class SessionStreamStatus(_SpekoModel):
+    type: Literal["status"] = "status"
+    status: str
+    ended_at: Optional[str] = None
+
+
+class SessionStreamTranscript(_SpekoModel):
+    type: Literal["transcript"] = "transcript"
+    turn: SessionTranscriptEntry
+
+
+class SessionStreamEnd(_SpekoModel):
+    type: Literal["end"] = "end"
+    reason: Literal["session_ended"] = "session_ended"
+
+
+SessionStreamEvent = Union[SessionStreamStatus, SessionStreamTranscript, SessionStreamEnd]
+
+
 # --- Phone numbers ------------------------------------------------------------
 # Wire shapes from platform-next apps/server/src/telephony/numbers.ts and
 # pbx-trunk.ts. Prices are micro-USD strings: "1000000" is 1 USD.

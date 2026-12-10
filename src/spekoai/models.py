@@ -217,6 +217,33 @@ class TranscribeResult(_SpekoSnakeModel):
     usage: RouterUsage
 
 
+class TranscribeStreamMeta(_SpekoModel):
+    type: Literal["meta"] = "meta"
+    provider: str
+    model: str
+    provider_path: Optional[str] = None
+    failover_count: int = 0
+
+
+class TranscribeStreamTranscript(_SpekoModel):
+    type: Literal["transcript"] = "transcript"
+    text: str
+    is_final: bool
+
+
+class TranscribeStreamDone(_SpekoModel):
+    type: Literal["done"] = "done"
+    provider: str
+    model: str
+    provider_path: Optional[str] = None
+    failover_count: int = 0
+    text: str
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
+
+
+TranscribeStreamEvent = Union[TranscribeStreamMeta, TranscribeStreamTranscript, TranscribeStreamDone]
+
+
 class AudioConfig(_SpekoSnakeModel):
     """The output format synthesize returns, exactly."""
 

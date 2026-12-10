@@ -23,12 +23,12 @@ The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.m
 
 ### Added
 
-- `synthesize_stream` delivers raw audio as it arrives, and `agents.tools.list_chat_tools` projects router function definitions.
+- `transcribe_stream` follows router file events. `synthesize_stream` delivers raw audio as it arrives, and `agents.tools.list_chat_tools` projects router function definitions.
 - `transcribe` passes keyword, word timing, and speaker labeling options to supporting native file transcription models.
 
 ### Removed
 
-- `connect_realtime`, `sessions.stream`, `transcribe_stream`, `phone_numbers.import_sip_trunk`.
+- `connect_realtime`, `sessions.stream`, `phone_numbers.import_sip_trunk`.
 
 ## [0.2.5] - 2026-11-18
 

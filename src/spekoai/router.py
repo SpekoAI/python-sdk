@@ -36,6 +36,10 @@ from spekoai.models import (
     Routing,
     SynthesizeResult,
     TranscribeResult,
+    TranscribeStreamDone,
+    TranscribeStreamEvent,
+    TranscribeStreamMeta,
+    TranscribeStreamTranscript,
 )
 
 STREAM_EVENTS = frozenset(
@@ -145,6 +149,44 @@ def transcribe_parts(
         ("request", ("request.json", json.dumps(request).encode(), "application/json")),
         ("audio", ("audio.wav", bytes(audio), "application/octet-stream")),
     ]
+
+
+def transcribe_stream_headers(
+    *,
+    language: str,
+    optimize_for: Optional[str],
+    content_type: str,
+    constraints: Optional[dict[str, Any]],
+    keywords: Optional[list[str]],
+    word_timestamps: bool,
+) -> dict[str, str]:
+    intent = {"language": language}
+    if optimize_for is not None:
+        intent["optimizeFor"] = optimize_for
+    headers = {
+        "Accept": "text/event-stream", "Content-Type": content_type,
+        "X-Speko-Intent": json.dumps(intent),
+    }
+    if constraints:
+        headers["X-Speko-Constraints"] = json.dumps(constraints)
+    if keywords or word_timestamps:
+        headers["X-Speko-Stt-Options"] = json.dumps(
+            {"keywords": keywords or [], "wordTimestamps": word_timestamps}
+        )
+    return headers
+
+
+def _transcription_event(event: str, data: Any) -> Optional[TranscribeStreamEvent]:
+    if event == "error":
+        message, code, details = parse_error(data, "Transcription stream failed")
+        raise SpekoApiError(message, 0, code, details)
+    if event == "meta":
+        return TranscribeStreamMeta.model_validate(data)
+    if event == "transcript":
+        return TranscribeStreamTranscript.model_validate(data)
+    if event == "done":
+        return TranscribeStreamDone.model_validate(data)
+    return None
 
 
 def synthesize_body(
@@ -324,6 +366,22 @@ class RouterCalls:
         raise_for_status(resp)
         return TranscribeResult.model_validate(resp.json())
 
+    def transcribe_stream(self, audio: bytes, **kw: Any) -> Iterator[TranscribeStreamEvent]:
+        headers = transcribe_stream_headers(**kw)
+        done = None
+        with self._client.stream("POST", "/v1/transcribe", content=audio, headers=headers) as resp:
+            raise_for_status_streamed(resp)
+            for event, data in iter_sse(resp.iter_text()):
+                item = _transcription_event(event, data)
+                if isinstance(item, TranscribeStreamDone):
+                    done = item
+                    break
+                if item is not None:
+                    yield item
+        if done is None:
+            raise SpekoApiError("Transcription stream ended without done", 0, "STREAM_TRUNCATED")
+        yield done
+
     def synthesize(
         self, text: str, *, idempotency_key: Optional[str], **kw: Any
     ) -> SynthesizeResult:
@@ -394,6 +452,22 @@ class AsyncRouterCalls:
         )
         raise_for_status(resp)
         return TranscribeResult.model_validate(resp.json())
+
+    async def transcribe_stream(self, audio: bytes, **kw: Any) -> AsyncIterator[TranscribeStreamEvent]:
+        headers = transcribe_stream_headers(**kw)
+        done = None
+        async with self._client.stream("POST", "/v1/transcribe", content=audio, headers=headers) as resp:
+            await araise_for_status_streamed(resp)
+            async for event, data in aiter_sse(resp.aiter_text()):
+                item = _transcription_event(event, data)
+                if isinstance(item, TranscribeStreamDone):
+                    done = item
+                    break
+                if item is not None:
+                    yield item
+        if done is None:
+            raise SpekoApiError("Transcription stream ended without done", 0, "STREAM_TRUNCATED")
+        yield done
 
     async def synthesize(
         self, text: str, *, idempotency_key: Optional[str], **kw: Any

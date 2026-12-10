@@ -23,7 +23,7 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | 0.x | 1.0 |
 |---|---|
 | `transcribe(audio, language=..., optimize_for=..., ...)` took any container | `transcribe(wav, language=..., routing=...)`. Use `keywords`, `word_timestamps`, and `diarization` on eligible models with a router release that supports native file options. PCM16 WAV only, at most 7,200 s and 64 MiB; other input raises `SpekoConfigError` before upload. Returns `TranscribeResult(text, segments, words, translation, route, usage)` |
-| `transcribe_stream` | Removed; use `transcribe` |
+| `transcribe_stream(...)` | Uses the router file event endpoint and yields route, final transcript and completion after file processing. Compressed input requires a relay with a decoder. Use native `transcribe` for batch keyword bias or word times. |
 | `synthesize(text, language=...)` returned the provider's format | `synthesize(text, audio={"encoding", "sample_rate_hz", "channels"}, voice=..., language=..., routing=..., provider_options=...)`. `audio` is required; the result holds raw audio in exactly that format, plus `provider`, `model`, `region`, `request_id`, `attempt_id`, `characters` |
 | `synthesize_stream`, `SynthesizeStream` | Use the same options as `synthesize`. Use the stream as a context manager to receive raw audio chunks and metadata. |
 | `agents.tools.list_chat_tools(agent_id)` | Returns router function definitions. Run tool calls in your application and submit the results to `complete`. |

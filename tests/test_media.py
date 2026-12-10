@@ -64,3 +64,25 @@ async def test_async_speech_chunks_and_cleanup():
             assert stream.provider == "cartesia"
             assert await stream.__aiter__().__anext__() == b"first"
     assert body.closed
+
+
+def test_file_transcription_events_keep_raw_audio():
+    audio = b"compressed-audio"
+
+    def handle(request):
+        assert request.url.path == "/v1/transcribe"
+        assert request.content == audio
+        assert json.loads(request.headers["x-speko-intent"]) == {"language": "en"}
+        return httpx.Response(
+            200, text='event: meta\ndata: {"provider":"deepgram","model":"nova-3"}\n\n'
+            'event: transcript\ndata: {"text":"hello","isFinal":true}\n\n'
+            'event: done\ndata: {"provider":"deepgram","model":"nova-3","text":"hello"}\n\n'
+        )
+
+    with httpx.Client(base_url="https://router.test", transport=httpx.MockTransport(handle)) as transport:
+        router = RouterCalls(transport)
+        stream = router.transcribe_stream(
+            audio, language="en", optimize_for=None, content_type="audio/mpeg",
+            constraints=None, keywords=None, word_timestamps=False,
+        )
+        assert [event.type for event in stream] == ["meta", "transcript", "done"]

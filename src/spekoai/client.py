@@ -23,6 +23,8 @@ from spekoai.models import (
     ProviderOptions,
     SynthesizeResult,
     TranscribeResult,
+    TranscribeStreamEvent,
+    OptimizeFor,
 )
 from spekoai.resources import (
     AgentsResource,
@@ -253,6 +255,23 @@ class Speko:
             diarization=diarization,
         )
 
+    def transcribe_stream(
+        self,
+        audio: bytes,
+        *,
+        language: str,
+        optimize_for: Optional[OptimizeFor] = None,
+        content_type: str = "audio/wav",
+        constraints: Optional[dict[str, Any]] = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+    ) -> Iterator[TranscribeStreamEvent]:
+        """Read the router's file transcription events after one upload."""
+        return self._router.transcribe_stream(
+            audio, language=language, optimize_for=optimize_for, content_type=content_type,
+            constraints=constraints, keywords=keywords, word_timestamps=word_timestamps,
+        )
+
     def synthesize(
         self,
         text: str,
@@ -438,6 +457,23 @@ class AsyncSpeko:
             keywords=keywords,
             word_timestamps=word_timestamps,
             diarization=diarization,
+        )
+
+    def transcribe_stream(
+        self,
+        audio: bytes,
+        *,
+        language: str,
+        optimize_for: Optional[OptimizeFor] = None,
+        content_type: str = "audio/wav",
+        constraints: Optional[dict[str, Any]] = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+    ) -> AsyncIterator[TranscribeStreamEvent]:
+        """Read the router's file transcription events after one upload."""
+        return self._router.transcribe_stream(
+            audio, language=language, optimize_for=optimize_for, content_type=content_type,
+            constraints=constraints, keywords=keywords, word_timestamps=word_timestamps,
         )
 
     async def synthesize(

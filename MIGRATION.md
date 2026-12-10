@@ -18,14 +18,15 @@
 
 ## Speech and LLM (router)
 
-Field names follow the router's wire (snake_case). Every call sends an `Idempotency-Key`; pass `idempotency_key` to make a retry safe.
+Native calls send an `Idempotency-Key`. Reuse `idempotency_key` for a retry of the same native request. The compatibility file event endpoint has no caller-controlled key, so retrying a lost response can charge for another execution.
 
 | 0.x | 1.0 |
 |---|---|
-| `transcribe(audio, language=..., optimize_for=..., ...)` took any container | `transcribe(wav, language=..., routing=...)`. The router refuses transcription options (diarization, keywords, word timestamps, translation, provider options) on batch transcription today, so the SDK takes none. PCM16 WAV only, at most 7,200 s and 64 MiB; other input raises `SpekoConfigError` before upload. Returns `TranscribeResult(text, segments, words, translation, route, usage)` |
-| `transcribe_stream` | Removed; use `transcribe` |
+| `transcribe(audio, language=..., optimize_for=..., ...)` took any container | `transcribe(wav, language=..., routing=...)`. Use `keywords`, `word_timestamps`, and `diarization` on eligible models with a router release that supports native file options. PCM16 WAV only, at most 7,200 s and 64 MiB; other input raises `SpekoConfigError` before upload. Returns `TranscribeResult(text, segments, words, translation, route, usage)` |
+| `transcribe_stream(...)` | Uses the router file event endpoint and yields route, final transcript and completion after file processing. Compressed input requires a relay with a decoder. The route uses one language and omits the legacy session ID, regional hint, confidence and score-run metadata. Keywords and word times only produce warnings. Use native `transcribe` for these options. Close a partially consumed stream with `close()` or `await aclose()`. |
 | `synthesize(text, language=...)` returned the provider's format | `synthesize(text, audio={"encoding", "sample_rate_hz", "channels"}, voice=..., language=..., routing=..., provider_options=...)`. `audio` is required; the result holds raw audio in exactly that format, plus `provider`, `model`, `region`, `request_id`, `attempt_id`, `characters` |
-| `synthesize_stream`, `SynthesizeStream` | Removed; use `synthesize` |
+| `synthesize_stream`, `SynthesizeStream` | Use the same options as `synthesize`. Use the stream as a context manager to receive raw audio chunks and metadata. |
+| `agents.tools.list_chat_tools(agent_id)` | Returns router function definitions. Run tool calls in your application and submit the results to `complete`. |
 | `complete(messages=..., intent=..., tools=..., tool_choice=..., reasoning_effort=...)` | `complete(input=..., max_output_tokens=..., routing=..., tools=..., response_format=..., temperature=..., top_p=...)`. `input` items are `{"type": "message", "role", "content": [{"type": "text", "text"}]}`, `function_call` and `function_result`. Returns `CompleteResult(id, route, output, stop_reason, usage)` |
 | `complete_stream` yielded `CompleteStreamMeta`/`Delta`/`Done` | Yields `CompleteStreamEvent` with `type` = the router's event name. An `error` event raises `SpekoApiError`; a stream that closes without `response.completed` raises `STREAM_TRUNCATED` |
 | `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto", "objective", "allow_providers", "deny_providers"}` or `routing={"mode": "explicit", "provider", "model"}` (or `model="provider/model"` without `provider`). `mode` is required, `"explicit"` needs a provider and a model, and only the chosen mode's fields are sent |

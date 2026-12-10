@@ -9,7 +9,7 @@ has a default: pass each, or set SPEKO_API_URL and SPEKO_ROUTER_URL.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator, Sequence
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -23,6 +23,8 @@ from spekoai.models import (
     ProviderOptions,
     SynthesizeResult,
     TranscribeResult,
+    TranscribeStreamEvent,
+    OptimizeFor,
 )
 from spekoai.realtime import AsyncRealtimeSession, connect_realtime
 from spekoai.resources import (
@@ -52,8 +54,11 @@ from spekoai.resources import (
     WebhooksResource,
 )
 from spekoai.router import (
+    AsyncSynthesizeStream,
+    SynthesizeStream,
     AsyncRouterCalls,
     AudioInput,
+    ConstraintsInput,
     ItemInput,
     ResponseFormatInput,
     RouterCalls,
@@ -233,17 +238,40 @@ class Speko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: Optional[bool] = None,
+        diarization: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """Transcribe one PCM16 WAV clip (at most 7,200 s and 64 MiB) on the
         router: POST /v1/stt/transcriptions. Other containers raise
-        SpekoConfigError before any upload. The router refuses transcription
-        options (diarization, keywords, ...) on this route, so none are taken."""
+        SpekoConfigError before any upload. File options require a supporting
+        router release and eligible model."""
         return self._router.transcribe(
             audio,
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
+            keywords=keywords,
+            word_timestamps=word_timestamps,
+            diarization=diarization,
+        )
+
+    def transcribe_stream(
+        self,
+        audio: bytes,
+        *,
+        language: str,
+        optimize_for: Optional[OptimizeFor] = None,
+        content_type: str = "audio/wav",
+        constraints: ConstraintsInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+    ) -> Generator[TranscribeStreamEvent, None, None]:
+        """Read the router's file transcription events after one upload."""
+        return self._router.transcribe_stream(
+            audio, language=language, optimize_for=optimize_for, content_type=content_type,
+            constraints=constraints, keywords=keywords, word_timestamps=word_timestamps,
         )
 
     def synthesize(
@@ -261,6 +289,28 @@ class Speko:
         ({"encoding": "pcm_s16le", "sample_rate_hz": 24000, "channels": 1}):
         POST /v1/tts/speech on the router."""
         return self._router.synthesize(
+            text,
+            idempotency_key=idempotency_key,
+            audio=audio,
+            routing=routing,
+            voice=voice,
+            language=language,
+            provider_options=provider_options,
+        )
+
+    def synthesize_stream(
+        self,
+        text: str,
+        *,
+        audio: AudioInput,
+        voice: Optional[str] = None,
+        language: Optional[str] = None,
+        routing: RoutingInput = None,
+        provider_options: Optional[ProviderOptions] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> SynthesizeStream:
+        """Read the router audio as it arrives with the same options as synthesize."""
+        return self._router.synthesize_stream(
             text,
             idempotency_key=idempotency_key,
             audio=audio,
@@ -410,6 +460,9 @@ class AsyncSpeko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: Optional[bool] = None,
+        diarization: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """See Speko.transcribe."""
@@ -418,6 +471,26 @@ class AsyncSpeko:
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
+            keywords=keywords,
+            word_timestamps=word_timestamps,
+            diarization=diarization,
+        )
+
+    def transcribe_stream(
+        self,
+        audio: bytes,
+        *,
+        language: str,
+        optimize_for: Optional[OptimizeFor] = None,
+        content_type: str = "audio/wav",
+        constraints: ConstraintsInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+    ) -> AsyncGenerator[TranscribeStreamEvent, None]:
+        """Read the router's file transcription events after one upload."""
+        return self._router.transcribe_stream(
+            audio, language=language, optimize_for=optimize_for, content_type=content_type,
+            constraints=constraints, keywords=keywords, word_timestamps=word_timestamps,
         )
 
     async def synthesize(
@@ -433,6 +506,28 @@ class AsyncSpeko:
     ) -> SynthesizeResult:
         """See Speko.synthesize."""
         return await self._router.synthesize(
+            text,
+            idempotency_key=idempotency_key,
+            audio=audio,
+            routing=routing,
+            voice=voice,
+            language=language,
+            provider_options=provider_options,
+        )
+
+    async def synthesize_stream(
+        self,
+        text: str,
+        *,
+        audio: AudioInput,
+        voice: Optional[str] = None,
+        language: Optional[str] = None,
+        routing: RoutingInput = None,
+        provider_options: Optional[ProviderOptions] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> AsyncSynthesizeStream:
+        """Read the router audio as it arrives with the same options as synthesize."""
+        return await self._router.synthesize_stream(
             text,
             idempotency_key=idempotency_key,
             audio=audio,

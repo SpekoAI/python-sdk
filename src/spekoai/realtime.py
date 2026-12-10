@@ -18,7 +18,7 @@ import httpx
 from pydantic import BaseModel, SecretStr
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
-from websockets.frames import OP_CLOSE, Frame
+from websockets.frames import Frame, Opcode
 from websockets.protocol import Event
 
 from spekoai._http import raise_for_status
@@ -38,7 +38,7 @@ class _MeteredSocket(ClientConnection):
     peer_closed_at: Optional[float] = None
 
     def process_event(self, event: Event) -> None:
-        if isinstance(event, Frame) and event.opcode == OP_CLOSE and self.peer_closed_at is None:
+        if isinstance(event, Frame) and event.opcode == Opcode.CLOSE and self.peer_closed_at is None:
             self.peer_closed_at = time.monotonic()
         super().process_event(event)
 

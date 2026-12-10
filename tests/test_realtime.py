@@ -196,7 +196,7 @@ async def test_managed_provider_close_stops_reporting_while_periodic_post_is_pen
         current = 11.5
         monkeypatch.setattr(direct.ClientConnection, "process_event", lambda self, event: None)
         peer = direct._MeteredSocket.__new__(direct._MeteredSocket)
-        peer.process_event(direct.Frame(direct.OP_CLOSE, b""))
+        peer.process_event(direct.Frame(direct.Opcode.CLOSE, b""))
         socket.peer_closed_at = peer.peer_closed_at
         current = 15.0
         closed.set()

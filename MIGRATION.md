@@ -35,7 +35,7 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | 0.x | Replacement |
 |---|---|
 | `AsyncSpeko.connect_realtime`, `AsyncRealtimeSession` | None in the SDK. Run a speech-to-speech call as a phone call with `voice.dial({"run_mode": "s2s"})`, or a browser session with `@spekoai/client` |
-| `sessions.stream(session_id)` | Workspace webhooks (`speko.webhooks`) for live events, then `sessions.transcript(session_id)` when the call ends |
+| `sessions.stream(session_id)` | `sessions.stream(session_id)` delivers status, transcript turns and end. Use workspace webhooks for call events. |
 | `agents.tools.list_chat_tools`, `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`; read an agent's tools with `agents.tools.list` |
 
 ## Platform resources (API host)

@@ -580,6 +580,25 @@ def test_usage_summary_parses_the_server_shape(speko):
 
 
 @respx.mock
+def test_usage_summary_preserves_minutes_and_add_on_costs(speko):
+    payload = {
+        **cell.USAGE,
+        "minutesCost": 1.0,
+        "minutesBilledSeconds": 750,
+        "addOnCost": 0.25,
+        "breakdown": [{**cell.USAGE["breakdown"][0], "chargeKind": "add_on"}],
+    }
+    respx.get(f"{BASE}/v1/usage").respond(json=payload)
+    usage = speko.usage.get()
+    assert (usage.minutes_cost, usage.minutes_billed_seconds, usage.add_on_cost) == (
+        1.0,
+        750,
+        0.25,
+    )
+    assert usage.breakdown[0].charge_kind == "add_on"
+
+
+@respx.mock
 def test_error_mapping(speko):
     respx.get(f"{BASE}/v1/usage").respond(
         status_code=401, json={"error": "bad key", "code": "AUTH_ERROR"}

@@ -361,6 +361,7 @@ class UsageByProvider(_SpekoModel):
     provider: str
     metric: str
     key_source: KeySource
+    charge_kind: Optional[Literal["minutes", "add_on", "included", "free", "byok"]] = None
     quantity: float
     cost: float
 
@@ -369,6 +370,9 @@ class UsageSummary(_SpekoModel):
     total_sessions: int
     total_minutes: float
     total_cost: float
+    minutes_cost: Optional[float] = None
+    minutes_billed_seconds: Optional[int] = None
+    add_on_cost: Optional[float] = None
     breakdown: list[UsageByProvider]
     balance_usd: float
     currency: Literal["USD"]
@@ -392,6 +396,7 @@ class CreditLedgerEntry(_SpekoModel):
     metric: Optional[str] = None
     provider: Optional[str] = None
     session_id: Optional[str] = None
+    router_request_id: Optional[str] = None
     created_at: str
 
 

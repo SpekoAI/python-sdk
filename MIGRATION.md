@@ -49,13 +49,13 @@ manager or call `close`.
 
 | 0.x | Replacement |
 |---|---|
-| `sessions.stream(session_id)` | Workspace webhooks (`speko.webhooks`) for live events, then `sessions.transcript(session_id)` when the call ends |
 | `agents.tools.list_chat_tools`, `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`; read an agent's tools with `agents.tools.list` |
 
 ## Platform resources (API host)
 
 | 0.x | 1.0 |
 |---|---|
+| `sessions.stream(session_id)` | `sessions.stream(session_id)` delivers status, transcript turns and end. Use workspace webhooks for the former `SessionStreamCallEvent`. |
 | `calls.get(id)` returned `CallDetail` with transcript and report | Returns `Call(id, session_id, direction, agent_id, status, created_at, ended_at, legs)`. Read `sessions.transcript(call.session_id)`, `calls.report(id)`, `calls.recording(id)` |
 | `calls.events(id)` | Each `CallEvent` is `(leg_id, source, type, occurred_at, applied)` |
 | `calls.report(id)` | `CallReport` with `call_id`, `outcome_label`, `criteria_results`; no cost, contact, voicemail or webhook fields |

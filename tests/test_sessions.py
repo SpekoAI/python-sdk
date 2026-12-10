@@ -8,14 +8,14 @@ from spekoai.resources.sessions import AsyncSessionsResource, SessionsResource
 
 
 def frame(event, data):
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def turn(index):
     return frame(
         "transcript",
         {
-            "id": str(index), "index": index, "source": "user", "text": "Hello",
+            "id": str(index), "index": index, "source": "user", "text": "Hello\u2028there",
             "startedAt": "2026-12-10T12:00:00Z",
         },
     )

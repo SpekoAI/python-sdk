@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Generator
 from typing import Any, Optional
 
 import httpx
@@ -58,9 +58,9 @@ class _StreamState:
         if event == "status":
             status = SessionStreamStatus.model_validate(data)
             current = (status.status, status.ended_at)
+            self.failures = 0
             if current != self.status:
                 self.status = current
-                self.failures = 0
                 return status
         if event == "end" and data.get("reason") == "session_ended":
             return SessionStreamEnd()
@@ -86,7 +86,7 @@ class SessionsResource:
 
     def stream(
         self, session_id: str, *, cursor: Optional[str] = None
-    ) -> Iterator[SessionStreamEvent]:
+    ) -> Generator[SessionStreamEvent, None, None]:
         """Follow live status and transcript turns until the session ends.
 
         The iterator resumes automatically after the last turn it delivered.
@@ -96,6 +96,7 @@ class SessionsResource:
         state = _StreamState(cursor)
         path = f"/v1/sessions/{path_id(session_id)}/stream"
         while True:
+            ended = None
             try:
                 with self._client.stream(
                     "GET", path, params={"cursor": state.cursor},
@@ -107,15 +108,19 @@ class SessionsResource:
                             state.failures = 0
                             break
                         item = state.accept(event, data)
+                        if isinstance(item, SessionStreamEnd):
+                            ended = item
+                            break
                         if item is not None:
                             yield item
-                            if isinstance(item, SessionStreamEnd):
-                                return
             except SpekoApiError as error:
                 if 400 <= error.status < 500:
                     raise
             except httpx.TransportError:
                 pass
+            if ended is not None:
+                yield ended
+                return
             time.sleep(state.reconnect_delay())
 
 
@@ -131,7 +136,7 @@ class AsyncSessionsResource:
 
     async def stream(
         self, session_id: str, *, cursor: Optional[str] = None
-    ) -> AsyncIterator[SessionStreamEvent]:
+    ) -> AsyncGenerator[SessionStreamEvent, None]:
         """Follow live status and transcript turns until the session ends.
 
         The iterator resumes automatically after the last turn it delivered.
@@ -141,6 +146,7 @@ class AsyncSessionsResource:
         state = _StreamState(cursor)
         path = f"/v1/sessions/{path_id(session_id)}/stream"
         while True:
+            ended = None
             try:
                 async with self._client.stream(
                     "GET", path, params={"cursor": state.cursor},
@@ -152,13 +158,17 @@ class AsyncSessionsResource:
                             state.failures = 0
                             break
                         item = state.accept(event, data)
+                        if isinstance(item, SessionStreamEnd):
+                            ended = item
+                            break
                         if item is not None:
                             yield item
-                            if isinstance(item, SessionStreamEnd):
-                                return
             except SpekoApiError as error:
                 if 400 <= error.status < 500:
                     raise
             except httpx.TransportError:
                 pass
+            if ended is not None:
+                yield ended
+                return
             await asyncio.sleep(state.reconnect_delay())

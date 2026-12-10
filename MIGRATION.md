@@ -36,7 +36,8 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 opens a direct Gemini Live WebSocket after the cell issues a BYOK plan.
 Supply an ephemeral Gemini Live token minted under your own Google project.
 The SDK sends it only to Google. The workspace needs a signed Google realtime
-route for BYOK. The provider controls the token and connection lifetime.
+route for BYOK and a Speko key with `speko:execute`. The provider controls the
+token and connection lifetime.
 
 `AsyncRealtimeSession` sends mono 16 kHz PCM16 bytes with `send_audio` and
 marks the end of input with `commit`. `receive` returns provider frames,

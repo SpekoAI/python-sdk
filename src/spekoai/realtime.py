@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import re
 import time
 from collections.abc import Sequence
@@ -19,12 +20,16 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from spekoai._http import raise_for_status
+from spekoai.errors import SpekoConfigError
 
 _ADAPTER = "google.live.v1"
 _PROVIDER_URL = (
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
     "GenerativeService.BidiGenerateContentConstrained"
 )
+# The WebSocket request target contains the ephemeral token. Use a private
+# logger with protocol output suppressed even when the application enables debug logs.
+_TRANSPORT_LOGGER = logging.Logger("spekoai.realtime.transport", level=logging.CRITICAL + 1)
 
 
 class _NoRedirectSocket(connect):
@@ -103,7 +108,7 @@ class AsyncRealtimeSession:
         self._http = http
         self._tool_names: dict[str, str] = {}
         self._tool_result_lock = asyncio.Lock()
-        self._closed = False
+        self._close_task: Optional[asyncio.Task[None]] = None
 
     @property
     def session_id(self) -> str:
@@ -144,6 +149,11 @@ class AsyncRealtimeSession:
             name = self._tool_names.get(call_id)
             if name is None:
                 raise ValueError("Unknown or cancelled Gemini Live tool call.")
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except ValueError:
+                    pass
             response = output if isinstance(output, dict) else {"result": output}
             await self._send({
                 "toolResponse": {"functionResponses": [
@@ -167,13 +177,15 @@ class AsyncRealtimeSession:
                 headers={"Authorization": f"Bearer {plan.telemetry.token.get_secret_value()}"},
                 follow_redirects=False,
             )
-        except httpx.HTTPError:
+        except (httpx.HTTPError, RuntimeError):
             pass
 
     async def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close())
+        await asyncio.shield(self._close_task)
+
+    async def _close(self) -> None:
         try:
             await self._socket.close()
         finally:
@@ -195,6 +207,8 @@ async def connect_realtime(
     tools: Sequence[dict[str, Any]],
     idempotency_key: Optional[str],
 ) -> AsyncRealtimeSession:
+    if http.base_url.scheme != "https":
+        raise SpekoConfigError("Provider-direct realtime requires an HTTPS API host.")
     if not re.fullmatch(r"(?:models/)?[a-zA-Z0-9._-]{1,128}", model):
         raise ValueError("Expected a Gemini Live model name.")
     if not re.fullmatch(r"auth_tokens/[^\s/?#]+", provider_token):
@@ -246,7 +260,9 @@ async def connect_realtime(
     query = urlencode({"access_token": provider_token})
     started = time.monotonic()
     try:
-        socket = await _NoRedirectSocket(f"{_PROVIDER_URL}?{query}", open_timeout=10)
+        socket = await _NoRedirectSocket(
+            f"{_PROVIDER_URL}?{query}", open_timeout=10, logger=_TRANSPORT_LOGGER
+        )
     except (OSError, WebSocketException, asyncio.TimeoutError):
         raise ConnectionError("Could not connect to Gemini Live.") from None
     session = AsyncRealtimeSession(socket, plan, http)

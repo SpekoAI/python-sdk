@@ -1,11 +1,12 @@
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
-from spekoai import AsyncSpeko
+from spekoai import AsyncSpeko, SpekoConfigError
 from spekoai import realtime as direct
 
 
@@ -42,7 +43,7 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
     monkeypatch.setattr(direct, "_NoRedirectSocket", dial)
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
         session = await sdk.connect_realtime(
-            model="gemini-live-test", tools=[{"name": "lookup", "parameters": {"type": "object"}}],
+            model="models/gemini-live-test", tools=[{"name": "lookup", "parameters": {"type": "object"}}],
             provider_token="auth_tokens/provider-token",
             idempotency_key="realtime-test",
         )
@@ -59,12 +60,15 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
     assert issued.headers["speko-protocol-revision"] == "3"
     request = json.loads(issued.content)
     assert request["runtime"]["placement"] == "client"
+    assert request["request"]["model"] == "gemini-live-test"
     assert request["execution"]["relay_policy"] == "forbidden"
     assert request["execution"]["credential_source"] == "byok"
     assert b"provider-token" not in issued.content
     dial.assert_awaited_once_with(
-        direct._PROVIDER_URL + "?access_token=auth_tokens%2Fprovider-token", open_timeout=10
+        direct._PROVIDER_URL + "?access_token=auth_tokens%2Fprovider-token", open_timeout=10,
+        logger=direct._TRANSPORT_LOGGER,
     )
+    assert not direct._TRANSPORT_LOGGER.isEnabledFor(logging.DEBUG)
     setup, audio, commit, tool = [json.loads(call.args[0]) for call in socket.send.await_args_list]
     assert "sessionResumption" not in setup["setup"]
     assert audio == {"realtimeInput": {"audio": {"mimeType": "audio/pcm;rate=16000", "data": "AAE="}}}
@@ -89,3 +93,10 @@ async def test_refuses_a_non_provider_plan_before_dial(monkeypatch, respx_mock):
         with pytest.raises(ValueError, match="usable BYOK Gemini Live client plan"):
             await sdk.connect_realtime(model="gemini-live-test", provider_token="auth_tokens/token")
     dial.assert_not_called()
+
+
+async def test_realtime_refuses_a_cleartext_cell_before_posting(respx_mock):
+    async with AsyncSpeko(api_key="sk_speko_test", base_url="http://cell.example.test") as sdk:
+        with pytest.raises(SpekoConfigError, match="HTTPS"):
+            await sdk.connect_realtime(model="gemini-live-test", provider_token="auth_tokens/token")
+    assert not respx_mock.calls

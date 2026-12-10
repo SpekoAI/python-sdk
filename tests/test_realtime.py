@@ -13,17 +13,14 @@ def plan(endpoint=direct._PROVIDER_URL):
     return {
         "session_id": "sess_test",
         "attempt_id": "att_test",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(),
         "execution": {
             "placement": "client", "provider_route": "provider_direct",
-            "credential_source": "managed",
+            "credential_source": "byok",
         },
         "route": {
             "provider": "google", "adapter": "google.live.v1", "transport": "websocket",
             "model": "gemini-live-test", "endpoint": endpoint,
-            "credential": {
-                "kind": "bearer", "value": "provider-token",
-                "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(),
-            },
         },
         "telemetry": {"endpoint": "https://cell.example.test/v1/runtime-events", "token": "plan"},
     }
@@ -46,6 +43,7 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
         session = await sdk.connect_realtime(
             model="gemini-live-test", tools=[{"name": "lookup", "parameters": {"type": "object"}}],
+            provider_token="auth_tokens/provider-token",
             idempotency_key="realtime-test",
         )
         async with session:
@@ -62,7 +60,11 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
     request = json.loads(issued.content)
     assert request["runtime"]["placement"] == "client"
     assert request["execution"]["relay_policy"] == "forbidden"
-    dial.assert_awaited_once_with(direct._PROVIDER_URL + "?access_token=provider-token", open_timeout=10)
+    assert request["execution"]["credential_source"] == "byok"
+    assert b"provider-token" not in issued.content
+    dial.assert_awaited_once_with(
+        direct._PROVIDER_URL + "?access_token=auth_tokens%2Fprovider-token", open_timeout=10
+    )
     setup, audio, commit, tool = [json.loads(call.args[0]) for call in socket.send.await_args_list]
     assert "sessionResumption" not in setup["setup"]
     assert audio == {"realtimeInput": {"audio": {"mimeType": "audio/pcm;rate=16000", "data": "AAE="}}}
@@ -84,6 +86,6 @@ async def test_refuses_a_non_provider_plan_before_dial(monkeypatch, respx_mock):
     dial = AsyncMock()
     monkeypatch.setattr(direct, "_NoRedirectSocket", dial)
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
-        with pytest.raises(ValueError, match="usable Gemini Live client plan"):
-            await sdk.connect_realtime(model="gemini-live-test")
+        with pytest.raises(ValueError, match="usable BYOK Gemini Live client plan"):
+            await sdk.connect_realtime(model="gemini-live-test", provider_token="auth_tokens/token")
     dial.assert_not_called()

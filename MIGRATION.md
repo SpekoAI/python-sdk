@@ -32,11 +32,11 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 
 ## Provider-direct realtime
 
-`AsyncSpeko.connect_realtime(model=..., instructions=..., tools=...)` opens
-one funded Gemini Live WebSocket using a credential from the cell's
-`/v1/session-plans` route. The workspace needs an enabled managed Google
-realtime route. A connection lasts for one provider-enforced slice of up to
-300 seconds. Start a new connection for a new slice.
+`AsyncSpeko.connect_realtime(model=..., provider_token=..., instructions=..., tools=...)`
+opens a direct Gemini Live WebSocket after the cell issues a BYOK plan.
+Supply an ephemeral Gemini Live token minted under your own Google project.
+The SDK sends it only to Google. The workspace needs a signed Google realtime
+route for BYOK. The provider controls the token and connection lifetime.
 
 `AsyncRealtimeSession` sends mono 16 kHz PCM16 bytes with `send_audio` and
 marks the end of input with `commit`. `receive` returns provider frames,

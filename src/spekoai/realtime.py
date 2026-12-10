@@ -1,4 +1,4 @@
-"""One funded, provider-direct Gemini Live session."""
+"""Provider-direct Gemini Live sessions with customer credentials."""
 
 from __future__ import annotations
 
@@ -32,19 +32,13 @@ class _NoRedirectSocket(connect):
         return exc
 
 
-class _Credential(BaseModel):
-    kind: str
-    value: SecretStr
-    expires_at: datetime
-
-
 class _Route(BaseModel):
     provider: str
     transport: str
     adapter: str
     model: str
     endpoint: str
-    credential: _Credential
+    credential: Optional[object] = None
     voice: Optional[str] = None
 
 
@@ -62,6 +56,7 @@ class _Execution(BaseModel):
 class _Plan(BaseModel):
     session_id: str
     attempt_id: str
+    expires_at: datetime
     execution: _Execution
     route: _Route
     telemetry: _Telemetry
@@ -71,16 +66,16 @@ def _validate_plan(plan: _Plan, origin: httpx.URL) -> None:
     route = plan.route
     if (
         plan.execution != _Execution(
-            placement="client", provider_route="provider_direct", credential_source="managed"
+            placement="client", provider_route="provider_direct", credential_source="byok"
         )
         or (route.provider, route.adapter, route.transport) != ("google", _ADAPTER, "websocket")
         or route.endpoint != _PROVIDER_URL
-        or route.credential.kind != "bearer"
-        or route.credential.expires_at.tzinfo is None
-        or route.credential.expires_at <= datetime.now(timezone.utc)
+        or route.credential is not None
+        or plan.expires_at.tzinfo is None
+        or plan.expires_at <= datetime.now(timezone.utc)
         or not re.fullmatch(r"(?:models/)?[a-zA-Z0-9._-]{1,128}", route.model)
     ):
-        raise ValueError("The cell did not issue a usable Gemini Live client plan.")
+        raise ValueError("The cell did not issue a usable BYOK Gemini Live client plan.")
     telemetry = urlsplit(plan.telemetry.endpoint)
     if (
         telemetry.scheme != "https"
@@ -116,7 +111,7 @@ class AsyncRealtimeSession:
 
     @property
     def expires_at(self) -> datetime:
-        return self._plan.route.credential.expires_at
+        return self._plan.expires_at
 
     async def _send(self, frame: dict[str, Any]) -> None:
         await self._socket.send(json.dumps(frame))
@@ -195,12 +190,15 @@ async def connect_realtime(
     http: httpx.AsyncClient,
     *,
     model: str,
+    provider_token: str,
     instructions: Optional[str],
     tools: Sequence[dict[str, Any]],
     idempotency_key: Optional[str],
 ) -> AsyncRealtimeSession:
     if not re.fullmatch(r"(?:models/)?[a-zA-Z0-9._-]{1,128}", model):
         raise ValueError("Expected a Gemini Live model name.")
+    if not re.fullmatch(r"auth_tokens/[^\s/?#]+", provider_token):
+        raise ValueError("Expected a Gemini Live ephemeral token from your own Google project.")
     response = await http.post(
         "/v1/session-plans",
         headers={
@@ -215,10 +213,10 @@ async def connect_realtime(
                 "provider_routes": ["provider_direct"], "adapters": [_ADAPTER],
             },
             "execution": {
-                "provider_route": "provider_direct", "credential_source": "managed",
+                "provider_route": "provider_direct", "credential_source": "byok",
                 "relay_policy": "forbidden",
             },
-            "request": {"provider": "google", "model": model, "max_session_seconds": 300},
+            "request": {"provider": "google", "model": model.removeprefix("models/")},
             "media": {"encoding": "pcm_s16le", "sample_rate_hz": 16000, "channels": 1},
         },
         follow_redirects=False,
@@ -245,7 +243,7 @@ async def connect_realtime(
     if tools:
         setup["tools"] = [{"functionDeclarations": list(tools)}]
     payload = json.dumps({"setup": setup})
-    query = urlencode({"access_token": route.credential.value.get_secret_value()})
+    query = urlencode({"access_token": provider_token})
     started = time.monotonic()
     try:
         socket = await _NoRedirectSocket(f"{_PROVIDER_URL}?{query}", open_timeout=10)

@@ -393,13 +393,14 @@ class AsyncSpeko:
         self,
         *,
         model: str,
+        provider_token: str,
         instructions: Optional[str] = None,
         tools: Sequence[dict[str, Any]] = (),
         idempotency_key: Optional[str] = None,
     ) -> AsyncRealtimeSession:
-        """Connect to Gemini Live with one bounded plan issued by the cell."""
+        """Connect to Gemini Live using an ephemeral token from your own Google project."""
         return await connect_realtime(
-            self._client, model=model, instructions=instructions, tools=tools,
+            self._client, model=model, provider_token=provider_token, instructions=instructions, tools=tools,
             idempotency_key=idempotency_key,
         )
 

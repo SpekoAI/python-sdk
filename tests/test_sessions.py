@@ -70,3 +70,46 @@ def test_missing_session_raises():
         with pytest.raises(SpekoApiError) as caught:
             next(SessionsResource(client).stream("missing"))
     assert caught.value.status == 404
+
+
+class TerminalBody(httpx.SyncByteStream, httpx.AsyncByteStream):
+    closed = False
+
+    def __iter__(self):
+        yield frame("end", {"reason": "session_ended"}).encode()
+        pytest.fail("read again after the end frame")
+
+    async def __aiter__(self):
+        yield frame("end", {"reason": "session_ended"}).encode()
+        pytest.fail("read again after the end frame")
+
+    def close(self):
+        self.closed = True
+
+    async def aclose(self):
+        self.close()
+
+
+def test_end_releases_sync_response_before_delivery():
+    body = TerminalBody()
+    mock = httpx.MockTransport(lambda _: httpx.Response(200, stream=body))
+    with httpx.Client(base_url="https://api.test", transport=mock) as client:
+        stream = SessionsResource(client).stream("session")
+        try:
+            assert next(stream).type == "end"
+            assert body.closed
+        finally:
+            stream.close()
+
+
+@pytest.mark.asyncio
+async def test_end_releases_async_response_before_delivery():
+    body = TerminalBody()
+    mock = httpx.MockTransport(lambda _: httpx.Response(200, stream=body))
+    async with httpx.AsyncClient(base_url="https://api.test", transport=mock) as client:
+        stream = AsyncSessionsResource(client).stream("session")
+        try:
+            assert (await stream.__anext__()).type == "end"
+            assert body.closed
+        finally:
+            await stream.aclose()

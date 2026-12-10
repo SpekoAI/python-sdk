@@ -29,7 +29,6 @@ from spekoai.models import (
     SessionTranscriptEntry,
 )
 
-_STREAM_READ_TIMEOUT = 15 * 60.0
 _MAX_RECONNECT_ATTEMPTS = 10
 
 
@@ -100,7 +99,7 @@ class SessionsResource:
             try:
                 with self._client.stream(
                     "GET", path, params={"cursor": state.cursor},
-                    headers={"Accept": "text/event-stream"}, timeout=_STREAM_READ_TIMEOUT,
+                    headers={"Accept": "text/event-stream"},
                 ) as resp:
                     raise_for_status_streamed(resp)
                     for event, data in iter_sse(resp.iter_text()):
@@ -141,7 +140,9 @@ class AsyncSessionsResource:
 
         The iterator resumes automatically after the last turn it delivered.
         Pass ``cursor="<lastTurnIndex>:0"`` to resume in a new iterator.
-        Cancel the task or call ``.aclose()`` on the iterator to stop early.
+        Cancellation interrupts an active read. If your task does work between
+        turns, close the iterator with ``await stream.aclose()`` in a
+        ``finally`` block when stopping early.
         """
         state = _StreamState(cursor)
         path = f"/v1/sessions/{path_id(session_id)}/stream"
@@ -150,7 +151,7 @@ class AsyncSessionsResource:
             try:
                 async with self._client.stream(
                     "GET", path, params={"cursor": state.cursor},
-                    headers={"Accept": "text/event-stream"}, timeout=_STREAM_READ_TIMEOUT,
+                    headers={"Accept": "text/event-stream"},
                 ) as resp:
                     await araise_for_status_streamed(resp)
                     async for event, data in aiter_sse(resp.aiter_text()):

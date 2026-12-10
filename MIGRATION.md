@@ -45,6 +45,10 @@ including audio and tool calls. Pass the provider's tool call ID and your
 result object to `send_tool_result`. Use the session as an async context
 manager or call `close`.
 
+Connection attempts raise locally on failure. A failed upgrade can leave no
+cell lifecycle event, and a setup failure after upgrade can report only
+`session.closed`.
+
 ## Removed
 
 | 0.x | Replacement |

@@ -25,7 +25,8 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `transcribe(audio, language=..., optimize_for=..., ...)` took any container | `transcribe(wav, language=..., routing=...)`. The router refuses transcription options (diarization, keywords, word timestamps, translation, provider options) on batch transcription today, so the SDK takes none. PCM16 WAV only, at most 7,200 s and 64 MiB; other input raises `SpekoConfigError` before upload. Returns `TranscribeResult(text, segments, words, translation, route, usage)` |
 | `transcribe_stream` | Removed; use `transcribe` |
 | `synthesize(text, language=...)` returned the provider's format | `synthesize(text, audio={"encoding", "sample_rate_hz", "channels"}, voice=..., language=..., routing=..., provider_options=...)`. `audio` is required; the result holds raw audio in exactly that format, plus `provider`, `model`, `region`, `request_id`, `attempt_id`, `characters` |
-| `synthesize_stream`, `SynthesizeStream` | Removed; use `synthesize` |
+| `synthesize_stream`, `SynthesizeStream` | Use the same options as `synthesize`. Use the stream as a context manager to receive raw audio chunks and metadata. |
+| `agents.tools.list_chat_tools(agent_id)` | Returns router function definitions. Run tool calls in your application and submit the results to `complete`. |
 | `complete(messages=..., intent=..., tools=..., tool_choice=..., reasoning_effort=...)` | `complete(input=..., max_output_tokens=..., routing=..., tools=..., response_format=..., temperature=..., top_p=...)`. `input` items are `{"type": "message", "role", "content": [{"type": "text", "text"}]}`, `function_call` and `function_result`. Returns `CompleteResult(id, route, output, stop_reason, usage)` |
 | `complete_stream` yielded `CompleteStreamMeta`/`Delta`/`Done` | Yields `CompleteStreamEvent` with `type` = the router's event name. An `error` event raises `SpekoApiError`; a stream that closes without `response.completed` raises `STREAM_TRUNCATED` |
 | `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto", "objective", "allow_providers", "deny_providers"}` or `routing={"mode": "explicit", "provider", "model"}` (or `model="provider/model"` without `provider`). `mode` is required, `"explicit"` needs a provider and a model, and only the chosen mode's fields are sent |
@@ -36,7 +37,7 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 |---|---|
 | `AsyncSpeko.connect_realtime`, `AsyncRealtimeSession` | None in the SDK. Run a speech-to-speech call as a phone call with `voice.dial({"run_mode": "s2s"})`, or a browser session with `@spekoai/client` |
 | `sessions.stream(session_id)` | Workspace webhooks (`speko.webhooks`) for live events, then `sessions.transcript(session_id)` when the call ends |
-| `agents.tools.list_chat_tools`, `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`; read an agent's tools with `agents.tools.list` |
+
 
 ## Platform resources (API host)
 

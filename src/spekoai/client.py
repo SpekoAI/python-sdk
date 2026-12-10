@@ -51,6 +51,8 @@ from spekoai.resources import (
     WebhooksResource,
 )
 from spekoai.router import (
+    AsyncSynthesizeStream,
+    SynthesizeStream,
     AsyncRouterCalls,
     AudioInput,
     ItemInput,
@@ -269,6 +271,28 @@ class Speko:
             provider_options=provider_options,
         )
 
+    def synthesize_stream(
+        self,
+        text: str,
+        *,
+        audio: AudioInput,
+        voice: Optional[str] = None,
+        language: Optional[str] = None,
+        routing: RoutingInput = None,
+        provider_options: Optional[ProviderOptions] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> SynthesizeStream:
+        """Read the router audio as it arrives with the same options as synthesize."""
+        return self._router.synthesize_stream(
+            text,
+            idempotency_key=idempotency_key,
+            audio=audio,
+            routing=routing,
+            voice=voice,
+            language=language,
+            provider_options=provider_options,
+        )
+
     def complete(
         self,
         *,
@@ -417,6 +441,28 @@ class AsyncSpeko:
     ) -> SynthesizeResult:
         """See Speko.synthesize."""
         return await self._router.synthesize(
+            text,
+            idempotency_key=idempotency_key,
+            audio=audio,
+            routing=routing,
+            voice=voice,
+            language=language,
+            provider_options=provider_options,
+        )
+
+    async def synthesize_stream(
+        self,
+        text: str,
+        *,
+        audio: AudioInput,
+        voice: Optional[str] = None,
+        language: Optional[str] = None,
+        routing: RoutingInput = None,
+        provider_options: Optional[ProviderOptions] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> AsyncSynthesizeStream:
+        """Read the router audio as it arrives with the same options as synthesize."""
+        return await self._router.synthesize_stream(
             text,
             idempotency_key=idempotency_key,
             audio=audio,

@@ -23,6 +23,7 @@ from spekoai.models import (
     AgentToolUpdateParams,
     AgentUpdateParams,
     PhoneNumberRow,
+    FunctionTool,
 )
 
 AgentCreateInput = Union[AgentCreateParams, dict[str, Any]]
@@ -140,6 +141,16 @@ class AgentToolsResource:
         raise_for_status(resp)
         return [AgentToolRow.model_validate(row) for row in resp.json()]
 
+    def list_chat_tools(
+        self, agent_id: str, *, available: bool = False
+    ) -> list[FunctionTool]:
+        """Load function definitions for complete(). Your application executes calls."""
+        rows = self.list(agent_id, available=available)
+        return [
+            FunctionTool(name=row.name, description=row.description, parameters=row.parameters)
+            for row in rows
+        ]
+
     def create(self, agent_id: str, params: ToolCreateInput) -> AgentToolRow:
         resp = self._client.post(
             f"/v1/agents/{path_id(agent_id)}/tools",
@@ -240,6 +251,16 @@ class AsyncAgentToolsResource:
         resp = await self._client.get(f"/v1/agents/{path_id(agent_id)}/tools", params=params)
         raise_for_status(resp)
         return [AgentToolRow.model_validate(row) for row in resp.json()]
+
+    async def list_chat_tools(
+        self, agent_id: str, *, available: bool = False
+    ) -> list[FunctionTool]:
+        """Load function definitions for complete(). Your application executes calls."""
+        rows = await self.list(agent_id, available=available)
+        return [
+            FunctionTool(name=row.name, description=row.description, parameters=row.parameters)
+            for row in rows
+        ]
 
     async def create(self, agent_id: str, params: ToolCreateInput) -> AgentToolRow:
         resp = await self._client.post(

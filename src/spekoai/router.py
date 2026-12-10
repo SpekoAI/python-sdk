@@ -158,18 +158,79 @@ def synthesize_body(
     return body
 
 
-def synthesize_result(resp: httpx.Response) -> SynthesizeResult:
+def _speech_metadata(resp: httpx.Response) -> dict[str, Any]:
     characters = resp.headers.get("speko-usage-characters")
-    return SynthesizeResult(
-        audio=resp.content,
-        content_type=resp.headers.get("content-type"),
-        provider=resp.headers.get("speko-provider"),
-        model=resp.headers.get("speko-model"),
-        region=resp.headers.get("speko-region"),
-        request_id=resp.headers.get("speko-request-id"),
-        attempt_id=resp.headers.get("speko-attempt-id"),
-        characters=int(characters) if characters and characters.isdigit() else None,
-    )
+    return {
+        "content_type": resp.headers.get("content-type"),
+        "provider": resp.headers.get("speko-provider"),
+        "model": resp.headers.get("speko-model"),
+        "region": resp.headers.get("speko-region"),
+        "request_id": resp.headers.get("speko-request-id"),
+        "attempt_id": resp.headers.get("speko-attempt-id"),
+        "characters": int(characters) if characters and characters.isascii() and characters.isdigit() else None,
+    }
+
+
+def synthesize_result(resp: httpx.Response) -> SynthesizeResult:
+    return SynthesizeResult(audio=resp.content, **_speech_metadata(resp))
+
+
+class _SpeechStream:
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        meta = _speech_metadata(response)
+        self.content_type: Optional[str] = meta["content_type"]
+        self.provider: Optional[str] = meta["provider"]
+        self.model: Optional[str] = meta["model"]
+        self.region: Optional[str] = meta["region"]
+        self.request_id: Optional[str] = meta["request_id"]
+        self.attempt_id: Optional[str] = meta["attempt_id"]
+        self.characters: Optional[int] = meta["characters"]
+
+
+class SynthesizeStream(_SpeechStream):
+    """Raw audio chunks and metadata. Close or use a context manager if stopping early."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            yield from self._response.iter_bytes()
+        finally:
+            self.close()
+
+    def read(self) -> bytes:
+        return b"".join(self)
+
+    def close(self) -> None:
+        self._response.close()
+
+    def __enter__(self) -> SynthesizeStream:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+
+class AsyncSynthesizeStream(_SpeechStream):
+    """Async audio chunks and metadata. Use an async context manager if stopping early."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._response.aiter_bytes():
+                yield chunk
+        finally:
+            await self.aclose()
+
+    async def read(self) -> bytes:
+        return b"".join([chunk async for chunk in self])
+
+    async def aclose(self) -> None:
+        await self._response.aclose()
+
+    async def __aenter__(self) -> AsyncSynthesizeStream:
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        await self.aclose()
 
 
 def complete_body(
@@ -263,6 +324,22 @@ class RouterCalls:
         raise_for_status(resp)
         return synthesize_result(resp)
 
+    def synthesize_stream(
+        self, text: str, *, idempotency_key: Optional[str], **kw: Any
+    ) -> SynthesizeStream:
+        request = self._client.build_request(
+            "POST", "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
+        )
+        resp = self._client.send(request, stream=True)
+        try:
+            raise_for_status_streamed(resp)
+            return SynthesizeStream(resp)
+        except BaseException:
+            resp.close()
+            raise
+
     def complete(self, *, idempotency_key: Optional[str], **kw: Any) -> CompleteResult:
         resp = self._client.post(
             "/v1/llm/responses",
@@ -317,6 +394,22 @@ class AsyncRouterCalls:
         )
         raise_for_status(resp)
         return synthesize_result(resp)
+
+    async def synthesize_stream(
+        self, text: str, *, idempotency_key: Optional[str], **kw: Any
+    ) -> AsyncSynthesizeStream:
+        request = self._client.build_request(
+            "POST", "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
+        )
+        resp = await self._client.send(request, stream=True)
+        try:
+            await araise_for_status_streamed(resp)
+            return AsyncSynthesizeStream(resp)
+        except BaseException:
+            await resp.aclose()
+            raise
 
     async def complete(self, *, idempotency_key: Optional[str], **kw: Any) -> CompleteResult:
         resp = await self._client.post(

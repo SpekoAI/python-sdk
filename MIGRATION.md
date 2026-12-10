@@ -31,11 +31,30 @@ Native calls send an `Idempotency-Key`. Reuse `idempotency_key` for a retry of t
 | `complete_stream` yielded `CompleteStreamMeta`/`Delta`/`Done` | Yields `CompleteStreamEvent` with `type` = the router's event name. An `error` event raises `SpekoApiError`; a stream that closes without `response.completed` raises `STREAM_TRUNCATED` |
 | `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto", "objective", "allow_providers", "deny_providers"}` or `routing={"mode": "explicit", "provider", "model"}` (or `model="provider/model"` without `provider`). `mode` is required, `"explicit"` needs a provider and a model, and only the chosen mode's fields are sent |
 
+## Provider-direct realtime
+
+`AsyncSpeko.connect_realtime(model=..., provider_token=..., instructions=..., tools=...)`
+opens a direct Gemini Live WebSocket after the cell issues a BYOK plan.
+Supply an ephemeral Gemini Live token minted under your own Google project.
+The SDK sends it only to Google. The workspace needs a signed Google realtime
+route for BYOK and a Speko key with `speko:execute`. The provider controls the
+token and connection lifetime.
+
+`AsyncRealtimeSession` sends mono 16 kHz PCM16 bytes with `send_audio` and
+marks the end of input with `commit`. `receive` returns provider frames,
+including audio and tool calls. Pass the provider's tool call ID and your
+result object to `send_tool_result`. Use the session as an async context
+manager or call `close`.
+
+Connection attempts raise locally on failure. A failed upgrade can leave no
+cell lifecycle event, and a setup failure after upgrade can report only
+`session.closed`.
+
 ## Removed
 
 | 0.x | Replacement |
 |---|---|
-| `AsyncSpeko.connect_realtime`, `AsyncRealtimeSession` | None in the SDK. Run a speech-to-speech call as a phone call with `voice.dial({"run_mode": "s2s"})`, or a browser session with `@spekoai/client` |
+| `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`. `agents.tools.list_chat_tools` returns these definitions. |
 
 ## Platform resources (API host)
 

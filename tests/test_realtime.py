@@ -100,3 +100,42 @@ async def test_realtime_refuses_a_cleartext_cell_before_posting(respx_mock):
         with pytest.raises(SpekoConfigError, match="HTTPS"):
             await sdk.connect_realtime(model="gemini-live-test", provider_token="auth_tokens/token")
     assert not respx_mock.calls
+
+
+async def test_managed_direct_close_retries_the_same_capped_report(monkeypatch, respx_mock):
+    import asyncio
+
+    managed = plan()
+    managed["execution"]["credential_source"] = "managed"
+    managed["route"]["credential"] = {
+        "kind": "bearer",
+        "value": "auth_tokens/managed-test",
+        "expires_at": managed["expires_at"],
+    }
+    managed["reservation"] = {"usage": {"unit": "duration_seconds", "authorized_units": 2}}
+    managed["telemetry"]["flush_interval_ms"] = 60_000
+    create = respx_mock.post("https://cell.example.test/v1/session-plans").mock(
+        return_value=httpx.Response(201, json=managed)
+    )
+    events = respx_mock.post("https://cell.example.test/v1/runtime-events").mock(
+        side_effect=[httpx.Response(204), httpx.Response(503), httpx.Response(204)]
+    )
+    closed = asyncio.Event()
+    socket = AsyncMock()
+    socket.recv.return_value = '{"setupComplete":{}}'
+    socket.wait_closed.side_effect = closed.wait
+    socket.close.side_effect = closed.set
+    dial = AsyncMock(return_value=socket)
+    monkeypatch.setattr(direct, "_NoRedirectSocket", dial)
+    async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
+        session = await sdk.connect_realtime(model="gemini-live-test")
+        session._opened_at = direct.time.monotonic() - 8
+        await session.close()
+    assert json.loads(create.calls.last.request.content)["execution"]["credential_source"] == "managed"
+    assert dial.await_args.args[0].endswith("?access_token=auth_tokens%2Fmanaged-test")
+    assert events.calls[1].request.content == events.calls[2].request.content
+    terminal = json.loads(events.calls[1].request.content)["events"]
+    assert terminal[0]["attempt_id"] == "att_test"
+    assert terminal[0]["type"] == "usage.reported"
+    assert terminal[0]["data"] == {"unit": "duration_seconds", "quantity_millis": 2000}
+    assert terminal[1]["type"] == "session.closed"

@@ -443,12 +443,12 @@ class AsyncSpeko:
         self,
         *,
         model: str,
-        provider_token: str,
+        provider_token: Optional[str] = None,
         instructions: Optional[str] = None,
         tools: Sequence[dict[str, Any]] = (),
         idempotency_key: Optional[str] = None,
     ) -> AsyncRealtimeSession:
-        """Connect to Gemini Live using an ephemeral token from your own Google project."""
+        """Connect to Gemini Live using a managed or customer-issued ephemeral token."""
         return await connect_realtime(
             self._client, model=model, provider_token=provider_token, instructions=instructions, tools=tools,
             idempotency_key=idempotency_key,

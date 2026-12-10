@@ -4,6 +4,7 @@ and run speech-to-text, LLM and text-to-speech.
 
 from spekoai.client import AsyncSpeko, Speko
 from spekoai.errors import SpekoApiError, SpekoAuthError, SpekoConfigError, SpekoRateLimitError
+from spekoai.router import AsyncSynthesizeStream, SynthesizeStream
 from spekoai.models import (
     AgentAmbientAudio,
     AgentAmbientClip,
@@ -159,6 +160,10 @@ from spekoai.models import (
     SynthesizeResult,
     TelephonyOptions,
     TranscribeResult,
+    TranscribeStreamTranscript,
+    TranscribeStreamMeta,
+    TranscribeStreamEvent,
+    TranscribeStreamDone,
     TranscriptSegment,
     TranscriptWord,
     TurnHandling,
@@ -352,8 +357,14 @@ __all__ = [
     "StopReason",
     "StructuredJsonItem",
     "SynthesizeResult",
+    "SynthesizeStream",
+    "AsyncSynthesizeStream",
     "TelephonyOptions",
     "TranscribeResult",
+    "TranscribeStreamTranscript",
+    "TranscribeStreamMeta",
+    "TranscribeStreamEvent",
+    "TranscribeStreamDone",
     "TranscriptSegment",
     "TranscriptWord",
     "TurnHandling",

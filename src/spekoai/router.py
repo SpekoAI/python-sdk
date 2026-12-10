@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
 from typing import Any, Optional, Union
 
 import httpx
@@ -31,11 +31,16 @@ from spekoai.models import (
     FunctionResultItem,
     FunctionTool,
     MessageItem,
+    PipelineConstraints,
     ProviderOptions,
     ResponseFormat,
     Routing,
     SynthesizeResult,
     TranscribeResult,
+    TranscribeStreamDone,
+    TranscribeStreamEvent,
+    TranscribeStreamMeta,
+    TranscribeStreamTranscript,
 )
 
 STREAM_EVENTS = frozenset(
@@ -50,6 +55,7 @@ STREAM_EVENTS = frozenset(
 )
 
 RoutingInput = Union[Routing, dict[str, Any], None]
+ConstraintsInput = Union[PipelineConstraints, dict[str, Any], None]
 AudioInput = Union[AudioConfig, dict[str, Any]]
 ItemInput = Union[BaseModel, dict[str, Any]]
 ToolInput = Union[FunctionTool, dict[str, Any]]
@@ -117,6 +123,9 @@ def transcribe_parts(
     *,
     routing: RoutingInput,
     language: Optional[str],
+    keywords: Optional[list[str]] = None,
+    word_timestamps: Optional[bool] = None,
+    diarization: Optional[bool] = None,
 ) -> list[tuple[str, tuple[str, bytes, str]]]:
     if not is_wav(audio):
         raise SpekoConfigError(
@@ -128,12 +137,62 @@ def transcribe_parts(
         request["routing"] = routing_wire(routing)
     if language:
         request["language"] = language
-    # No options: the router refuses any transcription option on this route.
+    options: dict[str, Any] = {}
+    if keywords:
+        options["keywords"] = keywords
+    if word_timestamps is not None:
+        options["word_timestamps"] = word_timestamps
+    if diarization is not None:
+        options["diarization"] = diarization
+    if options:
+        request["options"] = options
     # Part order matters: the router hashes request, then audio.
     return [
         ("request", ("request.json", json.dumps(request).encode(), "application/json")),
         ("audio", ("audio.wav", bytes(audio), "application/octet-stream")),
     ]
+
+
+def transcribe_stream_headers(
+    *,
+    language: str,
+    optimize_for: Optional[str],
+    content_type: str,
+    constraints: ConstraintsInput,
+    keywords: Optional[list[str]],
+    word_timestamps: bool,
+) -> dict[str, str]:
+    intent = {"language": language}
+    if optimize_for is not None:
+        intent["optimizeFor"] = optimize_for
+    headers = {
+        "Accept": "text/event-stream", "Content-Type": content_type,
+        "X-Speko-Intent": json.dumps(intent),
+    }
+    if constraints is not None:
+        parsed = PipelineConstraints.model_validate(constraints)
+        headers["X-Speko-Constraints"] = json.dumps(parsed.model_dump(by_alias=True, exclude_none=True))
+    if keywords or word_timestamps:
+        headers["X-Speko-Stt-Options"] = json.dumps(
+            {"keywords": keywords or [], "wordTimestamps": word_timestamps}
+        )
+    return headers
+
+
+def _transcription_stream_truncated() -> SpekoApiError:
+    return SpekoApiError("Transcription stream ended without done", 0, "STREAM_TRUNCATED")
+
+def _transcription_event(event: str, data: Any) -> Optional[TranscribeStreamEvent]:
+    if event == "error":
+        message, code, details = parse_error(data, "Transcription stream failed")
+        raise SpekoApiError(message, 0, code, **details)
+    if event == "meta":
+        return TranscribeStreamMeta.model_validate(data)
+    if event == "transcript":
+        return TranscribeStreamTranscript.model_validate(data)
+    if event == "done":
+        return TranscribeStreamDone.model_validate(data)
+    return None
 
 
 def synthesize_body(
@@ -158,18 +217,79 @@ def synthesize_body(
     return body
 
 
-def synthesize_result(resp: httpx.Response) -> SynthesizeResult:
+def _speech_metadata(resp: httpx.Response) -> dict[str, Any]:
     characters = resp.headers.get("speko-usage-characters")
-    return SynthesizeResult(
-        audio=resp.content,
-        content_type=resp.headers.get("content-type"),
-        provider=resp.headers.get("speko-provider"),
-        model=resp.headers.get("speko-model"),
-        region=resp.headers.get("speko-region"),
-        request_id=resp.headers.get("speko-request-id"),
-        attempt_id=resp.headers.get("speko-attempt-id"),
-        characters=int(characters) if characters and characters.isdigit() else None,
-    )
+    return {
+        "content_type": resp.headers.get("content-type"),
+        "provider": resp.headers.get("speko-provider"),
+        "model": resp.headers.get("speko-model"),
+        "region": resp.headers.get("speko-region"),
+        "request_id": resp.headers.get("speko-request-id"),
+        "attempt_id": resp.headers.get("speko-attempt-id"),
+        "characters": int(characters) if characters and characters.isascii() and characters.isdigit() else None,
+    }
+
+
+def synthesize_result(resp: httpx.Response) -> SynthesizeResult:
+    return SynthesizeResult(audio=resp.content, **_speech_metadata(resp))
+
+
+class _SpeechStream:
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        meta = _speech_metadata(response)
+        self.content_type: Optional[str] = meta["content_type"]
+        self.provider: Optional[str] = meta["provider"]
+        self.model: Optional[str] = meta["model"]
+        self.region: Optional[str] = meta["region"]
+        self.request_id: Optional[str] = meta["request_id"]
+        self.attempt_id: Optional[str] = meta["attempt_id"]
+        self.characters: Optional[int] = meta["characters"]
+
+
+class SynthesizeStream(_SpeechStream):
+    """Raw audio chunks and metadata. Close or use a context manager if stopping early."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            yield from self._response.iter_bytes()
+        finally:
+            self.close()
+
+    def read(self) -> bytes:
+        return b"".join(self)
+
+    def close(self) -> None:
+        self._response.close()
+
+    def __enter__(self) -> SynthesizeStream:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+
+class AsyncSynthesizeStream(_SpeechStream):
+    """Async audio chunks and metadata. Use an async context manager if stopping early."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._response.aiter_bytes():
+                yield chunk
+        finally:
+            await self.aclose()
+
+    async def read(self) -> bytes:
+        return b"".join([chunk async for chunk in self])
+
+    async def aclose(self) -> None:
+        await self._response.aclose()
+
+    async def __aenter__(self) -> AsyncSynthesizeStream:
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        await self.aclose()
 
 
 def complete_body(
@@ -252,6 +372,25 @@ class RouterCalls:
         raise_for_status(resp)
         return TranscribeResult.model_validate(resp.json())
 
+    def transcribe_stream(self, audio: bytes, **kw: Any) -> Generator[TranscribeStreamEvent, None, None]:
+        headers = transcribe_stream_headers(**kw)
+        done = None
+        with self._client.stream("POST", "/v1/transcribe", content=audio, headers=headers) as resp:
+            raise_for_status_streamed(resp)
+            try:
+                for event, data in iter_sse(resp.iter_text()):
+                    item = _transcription_event(event, data)
+                    if isinstance(item, TranscribeStreamDone):
+                        done = item
+                        break
+                    if item is not None:
+                        yield item
+            except _CUT_STREAM as err:
+                raise _transcription_stream_truncated() from err
+        if done is None:
+            raise _transcription_stream_truncated()
+        yield done
+
     def synthesize(
         self, text: str, *, idempotency_key: Optional[str], **kw: Any
     ) -> SynthesizeResult:
@@ -262,6 +401,22 @@ class RouterCalls:
         )
         raise_for_status(resp)
         return synthesize_result(resp)
+
+    def synthesize_stream(
+        self, text: str, *, idempotency_key: Optional[str], **kw: Any
+    ) -> SynthesizeStream:
+        request = self._client.build_request(
+            "POST", "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
+        )
+        resp = self._client.send(request, stream=True)
+        try:
+            raise_for_status_streamed(resp)
+            return SynthesizeStream(resp)
+        except BaseException:
+            resp.close()
+            raise
 
     def complete(self, *, idempotency_key: Optional[str], **kw: Any) -> CompleteResult:
         resp = self._client.post(
@@ -307,6 +462,25 @@ class AsyncRouterCalls:
         raise_for_status(resp)
         return TranscribeResult.model_validate(resp.json())
 
+    async def transcribe_stream(self, audio: bytes, **kw: Any) -> AsyncGenerator[TranscribeStreamEvent, None]:
+        headers = transcribe_stream_headers(**kw)
+        done = None
+        async with self._client.stream("POST", "/v1/transcribe", content=audio, headers=headers) as resp:
+            await araise_for_status_streamed(resp)
+            try:
+                async for event, data in aiter_sse(resp.aiter_text()):
+                    item = _transcription_event(event, data)
+                    if isinstance(item, TranscribeStreamDone):
+                        done = item
+                        break
+                    if item is not None:
+                        yield item
+            except _CUT_STREAM as err:
+                raise _transcription_stream_truncated() from err
+        if done is None:
+            raise _transcription_stream_truncated()
+        yield done
+
     async def synthesize(
         self, text: str, *, idempotency_key: Optional[str], **kw: Any
     ) -> SynthesizeResult:
@@ -317,6 +491,22 @@ class AsyncRouterCalls:
         )
         raise_for_status(resp)
         return synthesize_result(resp)
+
+    async def synthesize_stream(
+        self, text: str, *, idempotency_key: Optional[str], **kw: Any
+    ) -> AsyncSynthesizeStream:
+        request = self._client.build_request(
+            "POST", "/v1/tts/speech",
+            json=synthesize_body(text, **kw),
+            headers=idempotency_headers(idempotency_key),
+        )
+        resp = await self._client.send(request, stream=True)
+        try:
+            await araise_for_status_streamed(resp)
+            return AsyncSynthesizeStream(resp)
+        except BaseException:
+            await resp.aclose()
+            raise
 
     async def complete(self, *, idempotency_key: Optional[str], **kw: Any) -> CompleteResult:
         resp = await self._client.post(

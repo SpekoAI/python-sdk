@@ -136,20 +136,19 @@ class AgentToolsResource:
         is disconnected/missing are omitted. Use this on the runtime path so
         the model is never offered a tool that would fail.
         """
+        return [AgentToolRow.model_validate(row) for row in self._list_rows(agent_id, available)]
+
+    def _list_rows(self, agent_id: str, available: bool) -> list[dict[str, Any]]:
         params = {"available": "1"} if available else None
         resp = self._client.get(f"/v1/agents/{path_id(agent_id)}/tools", params=params)
         raise_for_status(resp)
-        return [AgentToolRow.model_validate(row) for row in resp.json()]
+        return resp.json()
 
     def list_chat_tools(
         self, agent_id: str, *, available: bool = False
     ) -> list[FunctionTool]:
         """Load function definitions for complete(). Your application executes calls."""
-        rows = self.list(agent_id, available=available)
-        return [
-            FunctionTool(name=row.name, description=row.description, parameters=row.parameters)
-            for row in rows
-        ]
+        return [FunctionTool.model_validate(row) for row in self._list_rows(agent_id, available)]
 
     def create(self, agent_id: str, params: ToolCreateInput) -> AgentToolRow:
         resp = self._client.post(
@@ -247,20 +246,19 @@ class AsyncAgentToolsResource:
         self._client = client
 
     async def list(self, agent_id: str, *, available: bool = False) -> list[AgentToolRow]:
+        return [AgentToolRow.model_validate(row) for row in await self._list_rows(agent_id, available)]
+
+    async def _list_rows(self, agent_id: str, available: bool) -> list[dict[str, Any]]:
         params = {"available": "1"} if available else None
         resp = await self._client.get(f"/v1/agents/{path_id(agent_id)}/tools", params=params)
         raise_for_status(resp)
-        return [AgentToolRow.model_validate(row) for row in resp.json()]
+        return resp.json()
 
     async def list_chat_tools(
         self, agent_id: str, *, available: bool = False
     ) -> list[FunctionTool]:
         """Load function definitions for complete(). Your application executes calls."""
-        rows = await self.list(agent_id, available=available)
-        return [
-            FunctionTool(name=row.name, description=row.description, parameters=row.parameters)
-            for row in rows
-        ]
+        return [FunctionTool.model_validate(row) for row in await self._list_rows(agent_id, available)]
 
     async def create(self, agent_id: str, params: ToolCreateInput) -> AgentToolRow:
         resp = await self._client.post(

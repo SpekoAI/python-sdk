@@ -9,7 +9,7 @@ has a default: pass each, or set SPEKO_API_URL and SPEKO_ROUTER_URL.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -57,6 +57,7 @@ from spekoai.router import (
     SynthesizeStream,
     AsyncRouterCalls,
     AudioInput,
+    ConstraintsInput,
     ItemInput,
     ResponseFormatInput,
     RouterCalls,
@@ -237,8 +238,8 @@ class Speko:
         language: Optional[str] = None,
         routing: RoutingInput = None,
         keywords: Optional[list[str]] = None,
-        word_timestamps: bool = False,
-        diarization: bool = False,
+        word_timestamps: Optional[bool] = None,
+        diarization: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """Transcribe one PCM16 WAV clip (at most 7,200 s and 64 MiB) on the
@@ -262,10 +263,10 @@ class Speko:
         language: str,
         optimize_for: Optional[OptimizeFor] = None,
         content_type: str = "audio/wav",
-        constraints: Optional[dict[str, Any]] = None,
+        constraints: ConstraintsInput = None,
         keywords: Optional[list[str]] = None,
         word_timestamps: bool = False,
-    ) -> Iterator[TranscribeStreamEvent]:
+    ) -> Generator[TranscribeStreamEvent, None, None]:
         """Read the router's file transcription events after one upload."""
         return self._router.transcribe_stream(
             audio, language=language, optimize_for=optimize_for, content_type=content_type,
@@ -444,8 +445,8 @@ class AsyncSpeko:
         language: Optional[str] = None,
         routing: RoutingInput = None,
         keywords: Optional[list[str]] = None,
-        word_timestamps: bool = False,
-        diarization: bool = False,
+        word_timestamps: Optional[bool] = None,
+        diarization: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """See Speko.transcribe."""
@@ -466,10 +467,10 @@ class AsyncSpeko:
         language: str,
         optimize_for: Optional[OptimizeFor] = None,
         content_type: str = "audio/wav",
-        constraints: Optional[dict[str, Any]] = None,
+        constraints: ConstraintsInput = None,
         keywords: Optional[list[str]] = None,
         word_timestamps: bool = False,
-    ) -> AsyncIterator[TranscribeStreamEvent]:
+    ) -> AsyncGenerator[TranscribeStreamEvent, None]:
         """Read the router's file transcription events after one upload."""
         return self._router.transcribe_stream(
             audio, language=language, optimize_for=optimize_for, content_type=content_type,

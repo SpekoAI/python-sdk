@@ -189,7 +189,10 @@ from spekoai.models import (
     WorkspaceWebhookEventType,
 )
 
+from spekoai.realtime import AsyncRealtimeSession
+
 __all__ = [
+    "AsyncRealtimeSession",
     "Speko",
     "AsyncSpeko",
     "SpekoApiError",

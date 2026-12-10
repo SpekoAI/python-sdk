@@ -9,7 +9,7 @@ has a default: pass each, or set SPEKO_API_URL and SPEKO_ROUTER_URL.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -24,6 +24,7 @@ from spekoai.models import (
     SynthesizeResult,
     TranscribeResult,
 )
+from spekoai.realtime import AsyncRealtimeSession, connect_realtime
 from spekoai.resources import (
     AgentsResource,
     AsyncAgentsResource,
@@ -387,6 +388,20 @@ class AsyncSpeko:
 
     async def __aexit__(self, *args: Any) -> None:
         await self.close()
+
+    async def connect_realtime(
+        self,
+        *,
+        model: str,
+        instructions: Optional[str] = None,
+        tools: Sequence[dict[str, Any]] = (),
+        idempotency_key: Optional[str] = None,
+    ) -> AsyncRealtimeSession:
+        """Connect to Gemini Live with one bounded plan issued by the cell."""
+        return await connect_realtime(
+            self._client, model=model, instructions=instructions, tools=tools,
+            idempotency_key=idempotency_key,
+        )
 
     async def transcribe(
         self,

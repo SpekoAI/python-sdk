@@ -30,11 +30,24 @@ Field names follow the router's wire (snake_case). Every call sends an `Idempote
 | `complete_stream` yielded `CompleteStreamMeta`/`Delta`/`Done` | Yields `CompleteStreamEvent` with `type` = the router's event name. An `error` event raises `SpekoApiError`; a stream that closes without `response.completed` raises `STREAM_TRUNCATED` |
 | `intent`, `optimize_for`, `constraints` on these calls | `routing={"mode": "auto", "objective", "allow_providers", "deny_providers"}` or `routing={"mode": "explicit", "provider", "model"}` (or `model="provider/model"` without `provider`). `mode` is required, `"explicit"` needs a provider and a model, and only the chosen mode's fields are sent |
 
+## Provider-direct realtime
+
+`AsyncSpeko.connect_realtime(model=..., instructions=..., tools=...)` opens
+one funded Gemini Live WebSocket using a credential from the cell's
+`/v1/session-plans` route. The workspace needs an enabled managed Google
+realtime route. A connection lasts for one provider-enforced slice of up to
+300 seconds. Start a new connection for a new slice.
+
+`AsyncRealtimeSession` sends mono 16 kHz PCM16 bytes with `send_audio` and
+marks the end of input with `commit`. `receive` returns provider frames,
+including audio and tool calls. Pass the provider's tool call ID and your
+result object to `send_tool_result`. Use the session as an async context
+manager or call `close`.
+
 ## Removed
 
 | 0.x | Replacement |
 |---|---|
-| `AsyncSpeko.connect_realtime`, `AsyncRealtimeSession` | None in the SDK. Run a speech-to-speech call as a phone call with `voice.dial({"run_mode": "s2s"})`, or a browser session with `@spekoai/client` |
 | `sessions.stream(session_id)` | Workspace webhooks (`speko.webhooks`) for live events, then `sessions.transcript(session_id)` when the call ends |
 | `agents.tools.list_chat_tools`, `ChatTool` | Pass `FunctionTool` (`name`, `description`, `parameters`) to `complete`; read an agent's tools with `agents.tools.list` |
 

@@ -36,6 +36,7 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
         return_value=httpx.Response(204)
     )
     socket = AsyncMock()
+    socket.peer_closed_at = None
     socket.recv.side_effect = [
         '{"setupComplete":{}}',
         '{"toolCall":{"functionCalls":[{"id":"call_1","name":"lookup","args":{}}]}}',
@@ -67,7 +68,7 @@ async def test_direct_audio_commit_and_tool_result(monkeypatch, respx_mock):
     assert b"provider-token" not in issued.content
     dial.assert_awaited_once_with(
         direct._PROVIDER_URL + "?access_token=auth_tokens%2Fprovider-token", open_timeout=10,
-        logger=direct._TRANSPORT_LOGGER,
+        logger=direct._TRANSPORT_LOGGER, create_connection=direct._MeteredSocket,
     )
     assert not direct._TRANSPORT_LOGGER.isEnabledFor(logging.DEBUG)
     setup, audio, commit, tool = [json.loads(call.args[0]) for call in socket.send.await_args_list]
@@ -127,6 +128,7 @@ async def test_managed_direct_close_retries_the_same_bounded_report(monkeypatch,
     monkeypatch.setattr(direct, "time", clock)
     closed = asyncio.Event()
     socket = AsyncMock()
+    socket.peer_closed_at = None
     socket.recv.return_value = '{"setupComplete":{}}'
     socket.wait_closed.side_effect = closed.wait
     async def slow_close():
@@ -181,6 +183,7 @@ async def test_managed_provider_close_stops_reporting_while_periodic_post_is_pen
 
     respx_mock.post("https://cell.example.test/v1/runtime-events").mock(side_effect=accept)
     socket = AsyncMock()
+    socket.peer_closed_at = None
     socket.recv.return_value = '{"setupComplete":{}}'
     socket.wait_closed.side_effect = closed.wait
     monkeypatch.setattr(direct, "_NoRedirectSocket", AsyncMock(return_value=socket))
@@ -191,6 +194,11 @@ async def test_managed_provider_close_stops_reporting_while_periodic_post_is_pen
         current = 11.0
         await asyncio.wait_for(periodic_pending.wait(), 3)
         current = 11.5
+        monkeypatch.setattr(direct.ClientConnection, "process_event", lambda self, event: None)
+        peer = direct._MeteredSocket.__new__(direct._MeteredSocket)
+        peer.process_event(direct.Frame(direct.OP_CLOSE, b""))
+        socket.peer_closed_at = peer.peer_closed_at
+        current = 15.0
         closed.set()
         await asyncio.wait_for(session._disconnect_task, 3)
         current = 17.0

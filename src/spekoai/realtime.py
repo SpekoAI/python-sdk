@@ -18,6 +18,8 @@ import httpx
 from pydantic import BaseModel, SecretStr
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
+from websockets.frames import OP_CLOSE, Frame
+from websockets.protocol import Event
 
 from spekoai._http import raise_for_status
 from spekoai.errors import SpekoConfigError
@@ -30,6 +32,15 @@ _PROVIDER_URL = (
 # The WebSocket request target contains the ephemeral token. Use a private
 # logger with protocol output suppressed even when the application enables debug logs.
 _TRANSPORT_LOGGER = logging.Logger("spekoai.realtime.transport", level=logging.CRITICAL + 1)
+
+
+class _MeteredSocket(ClientConnection):
+    peer_closed_at: Optional[float] = None
+
+    def process_event(self, event: Event) -> None:
+        if isinstance(event, Frame) and event.opcode == OP_CLOSE and self.peer_closed_at is None:
+            self.peer_closed_at = time.monotonic()
+        super().process_event(event)
 
 
 class _NoRedirectSocket(connect):
@@ -131,7 +142,7 @@ class AsyncRealtimeSession:
     input_sample_rate = 16000
     output_sample_rate = 24000
 
-    def __init__(self, socket: ClientConnection, plan: _Plan, http: httpx.AsyncClient) -> None:
+    def __init__(self, socket: _MeteredSocket, plan: _Plan, http: httpx.AsyncClient) -> None:
         self._socket = socket
         self._plan = plan
         self._http = http
@@ -229,16 +240,20 @@ class AsyncRealtimeSession:
 
     def _usage_event(self, authorized_ms: int) -> dict[str, Any]:
         assert self._opened_at is not None
-        observed_at = self._closed_at if self._closed_at is not None else time.monotonic()
+        observed_at = self._closed_at
+        if observed_at is None:
+            observed_at = self._socket.peer_closed_at
+        if observed_at is None:
+            observed_at = time.monotonic()
         elapsed_ms = max(0, int((observed_at - self._opened_at) * 1000))
         return self._event(
             "usage.reported", unit="duration_seconds", quantity_millis=min(authorized_ms, elapsed_ms)
         )
 
     async def _report_periodically(self, authorized_ms: int, interval: float) -> None:
-        while self._closed_at is None:
+        while self._closed_at is None and self._socket.peer_closed_at is None:
             await asyncio.sleep(interval)
-            if self._closed_at is None:
+            if self._closed_at is None and self._socket.peer_closed_at is None:
                 await self._send_events([self._usage_event(authorized_ms)])
 
     async def _observe_disconnect(self) -> None:
@@ -248,7 +263,8 @@ class AsyncRealtimeSession:
 
     def _freeze_clock(self) -> None:
         if self._closed_at is None:
-            self._closed_at = time.monotonic()
+            peer_closed_at = self._socket.peer_closed_at
+            self._closed_at = peer_closed_at if peer_closed_at is not None else time.monotonic()
         if self._report_task is not None:
             self._report_task.cancel()
 
@@ -364,7 +380,8 @@ async def connect_realtime(
     started = time.monotonic()
     try:
         socket = await _NoRedirectSocket(
-            f"{_PROVIDER_URL}?{query}", open_timeout=10, logger=_TRANSPORT_LOGGER
+            f"{_PROVIDER_URL}?{query}", open_timeout=10, logger=_TRANSPORT_LOGGER,
+            create_connection=_MeteredSocket,
         )
     except (OSError, WebSocketException, asyncio.TimeoutError):
         raise ConnectionError("Could not connect to Gemini Live.") from None

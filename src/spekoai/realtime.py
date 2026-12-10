@@ -140,7 +140,9 @@ class AsyncRealtimeSession:
         self._close_task: Optional[asyncio.Task[None]] = None
         self._finish_task: Optional[asyncio.Task[None]] = None
         self._report_task: Optional[asyncio.Task[None]] = None
+        self._disconnect_task: Optional[asyncio.Task[None]] = None
         self._opened_at: Optional[float] = None
+        self._closed_at: Optional[float] = None
         self._sequence = 0
         self._authorized_ms = (
             plan.reservation.usage.authorized_units * 1000
@@ -226,37 +228,45 @@ class AsyncRealtimeSession:
                 pass
 
     def _usage_event(self, authorized_ms: int) -> dict[str, Any]:
-        elapsed_ms = (
-            0 if self._opened_at is None else max(0, int((time.monotonic() - self._opened_at) * 1000))
-        )
+        assert self._opened_at is not None
+        observed_at = self._closed_at if self._closed_at is not None else time.monotonic()
+        elapsed_ms = max(0, int((observed_at - self._opened_at) * 1000))
         return self._event(
             "usage.reported", unit="duration_seconds", quantity_millis=min(authorized_ms, elapsed_ms)
         )
 
-    async def _report_until_close(self, authorized_ms: int, interval: float) -> None:
-        closed = asyncio.create_task(self._socket.wait_closed())
-        try:
-            while not closed.done():
-                completed, _ = await asyncio.wait({closed}, timeout=interval)
-                if not completed:
-                    await self._send_events([self._usage_event(authorized_ms)])
-        finally:
-            if not closed.done():
-                closed.cancel()
+    async def _report_periodically(self, authorized_ms: int, interval: float) -> None:
+        while self._closed_at is None:
+            await asyncio.sleep(interval)
+            if self._closed_at is None:
+                await self._send_events([self._usage_event(authorized_ms)])
+
+    async def _observe_disconnect(self) -> None:
+        await self._socket.wait_closed()
+        self._freeze_clock()
         await self._finish()
+
+    def _freeze_clock(self) -> None:
+        if self._closed_at is None:
+            self._closed_at = time.monotonic()
+        if self._report_task is not None:
+            self._report_task.cancel()
 
     async def _opened(self, started: float) -> None:
         self._opened_at = time.monotonic()
         event = self._event("session.opened", provider_open_ms=max(0, int((self._opened_at - started) * 1000)))
         if self._authorized_ms is not None and self._plan.telemetry.flush_interval_ms is not None:
-            self._report_task = asyncio.create_task(self._report_until_close(
+            self._disconnect_task = asyncio.create_task(self._observe_disconnect())
+            self._report_task = asyncio.create_task(self._report_periodically(
                 self._authorized_ms, self._plan.telemetry.flush_interval_ms / 1000
             ))
         await self._send_events([event])
 
     def _finish(self) -> asyncio.Task[None]:
         if self._finish_task is None:
-            events = [] if self._authorized_ms is None else [self._usage_event(self._authorized_ms)]
+            events = []
+            if self._opened_at is not None and self._authorized_ms is not None:
+                events.append(self._usage_event(self._authorized_ms))
             events.append(self._event("session.closed"))
             self._finish_task = asyncio.create_task(
                 self._send_events(events, terminal_usage=self._authorized_ms is not None)
@@ -265,6 +275,7 @@ class AsyncRealtimeSession:
 
     async def close(self) -> None:
         if self._close_task is None:
+            self._freeze_clock()
             self._close_task = asyncio.create_task(self._close())
         await asyncio.shield(self._close_task)
 
@@ -273,8 +284,8 @@ class AsyncRealtimeSession:
             await self._socket.close()
         finally:
             await self._finish()
-            if self._report_task is not None:
-                await self._report_task
+            if self._disconnect_task is not None:
+                await self._disconnect_task
 
     async def __aenter__(self) -> AsyncRealtimeSession:
         return self
@@ -333,6 +344,8 @@ async def connect_realtime(
         if not re.fullmatch(r"auth_tokens/[^\s/?#]+", provider_token):
             raise ValueError("The cell returned an invalid Gemini Live ephemeral token.")
     generation: dict[str, Any] = {"responseModalities": ["AUDIO"]}
+    if route.model.endswith("-extended-thinking"):
+        generation["thinkingConfig"] = {"thinkingLevel": "low"}
     if route.voice:
         generation["speechConfig"] = {
             "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": route.voice}}

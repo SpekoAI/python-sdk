@@ -117,6 +117,9 @@ def transcribe_parts(
     *,
     routing: RoutingInput,
     language: Optional[str],
+    keywords: Optional[list[str]] = None,
+    word_timestamps: bool = False,
+    diarization: bool = False,
 ) -> list[tuple[str, tuple[str, bytes, str]]]:
     if not is_wav(audio):
         raise SpekoConfigError(
@@ -128,7 +131,15 @@ def transcribe_parts(
         request["routing"] = routing_wire(routing)
     if language:
         request["language"] = language
-    # No options: the router refuses any transcription option on this route.
+    options: dict[str, Any] = {}
+    if keywords:
+        options["keywords"] = keywords
+    if word_timestamps:
+        options["word_timestamps"] = True
+    if diarization:
+        options["diarization"] = True
+    if options:
+        request["options"] = options
     # Part order matters: the router hashes request, then audio.
     return [
         ("request", ("request.json", json.dumps(request).encode(), "application/json")),

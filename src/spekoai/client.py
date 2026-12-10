@@ -234,17 +234,23 @@ class Speko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+        diarization: bool = False,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """Transcribe one PCM16 WAV clip (at most 7,200 s and 64 MiB) on the
         router: POST /v1/stt/transcriptions. Other containers raise
-        SpekoConfigError before any upload. The router refuses transcription
-        options (diarization, keywords, ...) on this route, so none are taken."""
+        SpekoConfigError before any upload. File options require a supporting
+        router release and eligible model."""
         return self._router.transcribe(
             audio,
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
+            keywords=keywords,
+            word_timestamps=word_timestamps,
+            diarization=diarization,
         )
 
     def synthesize(
@@ -418,6 +424,9 @@ class AsyncSpeko:
         *,
         language: Optional[str] = None,
         routing: RoutingInput = None,
+        keywords: Optional[list[str]] = None,
+        word_timestamps: bool = False,
+        diarization: bool = False,
         idempotency_key: Optional[str] = None,
     ) -> TranscribeResult:
         """See Speko.transcribe."""
@@ -426,6 +435,9 @@ class AsyncSpeko:
             idempotency_key=idempotency_key,
             routing=routing,
             language=language,
+            keywords=keywords,
+            word_timestamps=word_timestamps,
+            diarization=diarization,
         )
 
     async def synthesize(

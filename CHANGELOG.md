@@ -21,9 +21,14 @@ The SDK for the new Speko platform, published as a pre-release. See [MIGRATION.m
 - A connection cut mid-stream raises `STREAM_TRUNCATED` like a clean early end.
 - `Routing.mode` is required. `base_url` and `router_url` must be absolute http(s) URLs.
 
+### Added
+
+- `synthesize_stream` delivers raw audio as it arrives, and `agents.tools.list_chat_tools` projects router function definitions.
+- `transcribe` passes keyword, word timing, and speaker labeling options to supporting native file transcription models.
+
 ### Removed
 
-- `connect_realtime`, `sessions.stream`, `transcribe_stream`, `synthesize_stream`, `agents.tools.list_chat_tools`, `phone_numbers.import_sip_trunk`.
+- `connect_realtime`, `sessions.stream`, `transcribe_stream`, `phone_numbers.import_sip_trunk`.
 
 ## [0.2.5] - 2026-11-18
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from fractions import Fraction
 from typing import Any, Optional, Union
 
@@ -187,7 +188,7 @@ class _OpenAIWebRTCConnection:
         self._incoming.put_nowait(_CLOSED)
 
 
-async def open_webrtc(endpoint: str, token: str) -> _OpenAIWebRTCConnection:
+async def open_webrtc(endpoint: str, token: str, expires_at: datetime) -> _OpenAIWebRTCConnection:
     peer = RTCPeerConnection()
     track = _OpenAIInputAudioTrack()
     connection: Optional[_OpenAIWebRTCConnection] = None
@@ -201,6 +202,8 @@ async def open_webrtc(endpoint: str, token: str) -> _OpenAIWebRTCConnection:
         if not description or not description.sdp:
             raise ConnectionError("OpenAI Realtime offer has no SDP.")
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            if datetime.now(timezone.utc) >= expires_at:
+                raise ConnectionError("The BYOK realtime plan expired during WebRTC setup.")
             response = await client.post(
                 endpoint, content=description.sdp,
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/sdp"},

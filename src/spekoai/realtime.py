@@ -392,7 +392,7 @@ async def connect_realtime(
     if provider_token is not None:
         pattern = {
             "google": r"auth_tokens/[^\s/?#]+",
-            "xai": r"(?!sk[_-]|ek_|gwt1\.|Bearer\.|AIza[A-Za-z0-9_-]{35}$)[a-zA-Z0-9._~-]+",
+            "xai": r"(?!sk[_-]|ek_|gwt1\.|Bearer\.|AIza[A-Za-z0-9_-]{35}$|eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[a-zA-Z0-9._~-]+",
             "openai": r"ek_[a-zA-Z0-9_-]+",
         }[provider]
         if not re.fullmatch(pattern, provider_token):
@@ -480,7 +480,7 @@ async def _open_customer_session(
     route = plan.route
     started = time.monotonic()
     if route.provider == "openai":
-        socket = await open_webrtc(route.endpoint, token)
+        socket = await open_webrtc(route.endpoint, token, plan.expires_at)
     else:
         query = urlencode({"model": route.model})
         try:

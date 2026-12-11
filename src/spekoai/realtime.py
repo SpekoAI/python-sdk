@@ -122,6 +122,7 @@ def _validate_plan(
         or route.endpoint != endpoint
         or plan.expires_at.tzinfo is None
         or plan.expires_at <= datetime.now(timezone.utc)
+        or not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", _model_name(provider, route.model))
         or (model != "auto" and _model_name(provider, route.model) != model)
     ):
         raise ValueError(f"The cell did not issue a usable {source.upper()} {label} client plan.")
@@ -391,7 +392,7 @@ async def connect_realtime(
     if provider_token is not None:
         pattern = {
             "google": r"auth_tokens/[^\s/?#]+",
-            "xai": r"(?!sk[_-]|ek_|Bearer\.)[a-zA-Z0-9._~-]+",
+            "xai": r"(?!sk[_-]|ek_|gwt1\.|Bearer\.)[a-zA-Z0-9._~-]+",
             "openai": r"ek_[a-zA-Z0-9_-]+",
         }[provider]
         if not re.fullmatch(pattern, provider_token):

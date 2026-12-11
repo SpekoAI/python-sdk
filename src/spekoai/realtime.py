@@ -1,4 +1,4 @@
-"""Provider-direct Gemini Live sessions with managed or customer credentials."""
+"""Provider-direct realtime sessions with managed or customer credentials."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional, Union
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from websockets.frames import Frame, Opcode
 from websockets.protocol import Event
 
 from spekoai._http import raise_for_status
+from spekoai._realtime_webrtc import _OpenAIWebRTCConnection, open_webrtc
 from spekoai.errors import SpekoConfigError
 
 _ADAPTER = "google.live.v1"
@@ -29,6 +30,18 @@ _PROVIDER_URL = (
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta."
     "GenerativeService.BidiGenerateContentConstrained"
 )
+_ROUTES = {
+    "google": (_ADAPTER, "websocket", _PROVIDER_URL, 16000),
+    "xai": ("xai.realtime.v1", "websocket", "wss://api.x.ai/v1/realtime", 24000),
+    "openai": ("openai.realtime.v1", "webrtc", "https://api.openai.com/v1/realtime/calls", 24000),
+}
+RealtimeProvider = Literal["google", "xai", "openai"]
+
+
+def _model_name(provider: str, model: str) -> str:
+    return model.removeprefix("models/") if provider == "google" else model
+
+
 # The WebSocket request target contains the ephemeral token. Use a private
 # logger with protocol output suppressed even when the application enables debug logs.
 _TRANSPORT_LOGGER = logging.Logger("spekoai.realtime.transport", level=logging.CRITICAL + 1)
@@ -95,19 +108,23 @@ class _Plan(BaseModel):
     reservation: Optional[_Reservation] = None
 
 
-def _validate_plan(plan: _Plan, origin: httpx.URL, source: str) -> None:
+def _validate_plan(
+    plan: _Plan, origin: httpx.URL, source: str, provider: RealtimeProvider, model: str,
+) -> None:
     route = plan.route
+    adapter, transport, endpoint, _ = _ROUTES[provider]
+    label = "Gemini Live" if provider == "google" else "provider-direct"
     if (
         plan.execution != _Execution(
             placement="client", provider_route="provider_direct", credential_source=source
         )
-        or (route.provider, route.adapter, route.transport) != ("google", _ADAPTER, "websocket")
-        or route.endpoint != _PROVIDER_URL
+        or (route.provider, route.adapter, route.transport) != (provider, adapter, transport)
+        or route.endpoint != endpoint
         or plan.expires_at.tzinfo is None
         or plan.expires_at <= datetime.now(timezone.utc)
-        or not re.fullmatch(r"(?:models/)?[a-zA-Z0-9._-]{1,128}", route.model)
+        or _model_name(provider, route.model) != model
     ):
-        raise ValueError(f"The cell did not issue a usable {source.upper()} Gemini Live client plan.")
+        raise ValueError(f"The cell did not issue a usable {source.upper()} {label} client plan.")
     if source == "managed":
         credential = route.credential
         usage = plan.reservation.usage if plan.reservation else None
@@ -120,7 +137,7 @@ def _validate_plan(plan: _Plan, origin: httpx.URL, source: str) -> None:
         ):
             raise ValueError("The cell did not issue a usable managed Gemini Live credential and allowance.")
     elif route.credential is not None:
-        raise ValueError("The cell did not issue a usable BYOK Gemini Live client plan.")
+        raise ValueError(f"The cell did not issue a usable BYOK {label} client plan.")
     telemetry = urlsplit(plan.telemetry.endpoint)
     if (
         telemetry.scheme != "https"
@@ -137,14 +154,17 @@ def _validate_plan(plan: _Plan, origin: httpx.URL, source: str) -> None:
 
 
 class AsyncRealtimeSession:
-    """Direct Gemini Live PCM16 input, manual audio commit and tool results."""
+    """Provider-direct PCM16 input, audio commit and tool results."""
 
     input_sample_rate = 16000
     output_sample_rate = 24000
 
-    def __init__(self, socket: _MeteredSocket, plan: _Plan, http: httpx.AsyncClient) -> None:
+    def __init__(
+        self, socket: Union[_MeteredSocket, _OpenAIWebRTCConnection], plan: _Plan, http: httpx.AsyncClient,
+    ) -> None:
         self._socket = socket
         self._plan = plan
+        self.input_sample_rate = _ROUTES[plan.route.provider][3]
         self._http = http
         self._tool_names: dict[str, str] = {}
         self._tool_result_lock = asyncio.Lock()
@@ -173,20 +193,40 @@ class AsyncRealtimeSession:
 
     async def send_audio(self, pcm: bytes) -> None:
         if not pcm or len(pcm) % 2:
-            raise ValueError("Expected nonempty mono PCM16 at 16000 Hz.")
+            raise ValueError(f"Expected nonempty mono PCM16 at {self.input_sample_rate} Hz.")
+        if isinstance(self._socket, _OpenAIWebRTCConnection):
+            await self._socket.send_audio(pcm)
+            return
+        encoded = base64.b64encode(pcm).decode("ascii")
+        if self._plan.route.provider == "xai":
+            await self._send({"type": "input_audio_buffer.append", "audio": encoded})
+            return
         await self._send({
             "realtimeInput": {"audio": {
                 "mimeType": "audio/pcm;rate=16000",
-                "data": base64.b64encode(pcm).decode("ascii"),
+                "data": encoded,
             }},
         })
 
     async def commit(self) -> None:
+        if isinstance(self._socket, _OpenAIWebRTCConnection):
+            # Flush a partial RTP frame. Silence lets server VAD end the turn.
+            await self._socket.commit_audio()
+            return
+        if self._plan.route.provider == "xai":
+            await self._send({"type": "input_audio_buffer.commit"})
+            await self._send({"type": "response.create"})
+            return
         await self._send({"realtimeInput": {"audioStreamEnd": True}})
 
     async def receive(self) -> dict[str, Any]:
         """Read the next provider frame. Use a single receive loop."""
-        frame = json.loads(await self._socket.recv())
+        raw = await self._socket.recv()
+        if self._plan.route.provider == "openai" and isinstance(raw, bytes):
+            return {"type": "response.output_audio.delta", "delta": base64.b64encode(raw).decode("ascii")}
+        frame = json.loads(raw)
+        if self._plan.route.provider != "google":
+            return frame
         for call in frame.get("toolCall", {}).get("functionCalls", ()):
             self._tool_names[call["id"]] = call["name"]
         for call_id in frame.get("toolCallCancellation", {}).get("ids", ()):
@@ -196,6 +236,16 @@ class AsyncRealtimeSession:
     async def send_tool_result(self, call_id: str, output: Any) -> None:
         """Reply to a tool call observed in receive()."""
         async with self._tool_result_lock:
+            if self._plan.route.provider != "google":
+                await self._send({
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "function_call_output", "call_id": call_id,
+                        "output": output if isinstance(output, str) else json.dumps(output),
+                    },
+                })
+                await self._send({"type": "response.create"})
+                return
             name = self._tool_names.get(call_id)
             if name is None:
                 raise ValueError("Unknown or cancelled Gemini Live tool call.")
@@ -259,6 +309,8 @@ class AsyncRealtimeSession:
     async def _observe_disconnect(self) -> None:
         await self._socket.wait_closed()
         self._freeze_clock()
+        if isinstance(self._socket, _OpenAIWebRTCConnection):
+            await self._socket.close()
         await self._finish()
 
     def _freeze_clock(self) -> None:
@@ -271,8 +323,9 @@ class AsyncRealtimeSession:
     async def _opened(self, started: float) -> None:
         self._opened_at = time.monotonic()
         event = self._event("session.opened", provider_open_ms=max(0, int((self._opened_at - started) * 1000)))
-        if self._authorized_ms is not None and self._plan.telemetry.flush_interval_ms is not None:
+        if isinstance(self._socket, _OpenAIWebRTCConnection) or self._authorized_ms is not None:
             self._disconnect_task = asyncio.create_task(self._observe_disconnect())
+        if self._authorized_ms is not None and self._plan.telemetry.flush_interval_ms is not None:
             self._report_task = asyncio.create_task(self._report_periodically(
                 self._authorized_ms, self._plan.telemetry.flush_interval_ms / 1000
             ))
@@ -313,6 +366,7 @@ class AsyncRealtimeSession:
 async def connect_realtime(
     http: httpx.AsyncClient,
     *,
+    provider: RealtimeProvider = "google",
     model: str,
     provider_token: Optional[str],
     instructions: Optional[str],
@@ -321,11 +375,23 @@ async def connect_realtime(
 ) -> AsyncRealtimeSession:
     if http.base_url.scheme != "https":
         raise SpekoConfigError("Provider-direct realtime requires an HTTPS API host.")
-    if not re.fullmatch(r"(?:models/)?[a-zA-Z0-9._-]{1,128}", model):
-        raise ValueError("Expected a Gemini Live model name.")
+    if provider not in _ROUTES:
+        raise ValueError("Unsupported realtime provider.")
+    adapter, _, endpoint, rate = _ROUTES[provider]
+    model = _model_name(provider, model)
+    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", model):
+        raise ValueError("Invalid realtime model name.")
     source = "managed" if provider_token is None else "byok"
-    if provider_token is not None and not re.fullmatch(r"auth_tokens/[^\s/?#]+", provider_token):
-        raise ValueError("Expected a Gemini Live ephemeral token from your own Google project.")
+    if provider != "google" and source == "managed":
+        raise ValueError("Managed direct realtime is supported only for Gemini Live.")
+    if provider_token is not None:
+        pattern = {
+            "google": r"auth_tokens/[^\s/?#]+",
+            "xai": r"[a-zA-Z0-9._~-]+",
+            "openai": r"ek_[a-zA-Z0-9_-]+",
+        }[provider]
+        if not re.fullmatch(pattern, provider_token):
+            raise ValueError("Expected a provider ephemeral token from your own account.")
     response = await http.post(
         "/v1/session-plans",
         headers={
@@ -337,14 +403,14 @@ async def connect_realtime(
             "runtime": {
                 "name": "python-sdk-realtime", "version": "1.0.0",
                 "instance_id": "python-sdk-realtime", "placement": "client",
-                "provider_routes": ["provider_direct"], "adapters": [_ADAPTER],
+                "provider_routes": ["provider_direct"], "adapters": [adapter],
             },
             "execution": {
                 "provider_route": "provider_direct", "credential_source": source,
                 "relay_policy": "forbidden",
             },
-            "request": {"provider": "google", "model": model.removeprefix("models/")},
-            "media": {"encoding": "pcm_s16le", "sample_rate_hz": 16000, "channels": 1},
+            "request": {"provider": provider, "model": model},
+            "media": {"encoding": "pcm_s16le", "sample_rate_hz": rate, "channels": 1},
         },
         follow_redirects=False,
     )
@@ -353,12 +419,16 @@ async def connect_realtime(
         plan = _Plan.model_validate(response.json())
     except ValueError:
         raise ValueError("The cell returned an invalid realtime plan.") from None
-    _validate_plan(plan, http.base_url, source)
+    _validate_plan(plan, http.base_url, source, provider, model)
     route = plan.route
     if source == "managed" and route.credential is not None:
         provider_token = route.credential.value.get_secret_value()
         if not re.fullmatch(r"auth_tokens/[^\s/?#]+", provider_token):
             raise ValueError("The cell returned an invalid Gemini Live ephemeral token.")
+    if provider != "google":
+        assert provider_token is not None
+        return await _open_customer_session(http, plan, provider_token, instructions, tools)
+
     generation: dict[str, Any] = {"responseModalities": ["AUDIO"]}
     if route.model.endswith("-extended-thinking"):
         generation["thinkingConfig"] = {"thinkingLevel": "low"}
@@ -396,3 +466,69 @@ async def connect_realtime(
         await session.close()
         raise
     return session
+
+
+async def _open_customer_session(
+    http: httpx.AsyncClient, plan: _Plan, token: str,
+    instructions: Optional[str], tools: Sequence[dict[str, Any]],
+) -> AsyncRealtimeSession:
+    route = plan.route
+    started = time.monotonic()
+    if route.provider == "openai":
+        socket = await open_webrtc(route.endpoint, token)
+    else:
+        query = urlencode({"model": route.model})
+        try:
+            socket = await _NoRedirectSocket(
+                f"{route.endpoint}?{query}", subprotocols=[f"xai-client-secret.{token}"],
+                open_timeout=10, logger=_TRANSPORT_LOGGER, create_connection=_MeteredSocket,
+            )
+        except (OSError, WebSocketException, asyncio.TimeoutError):
+            raise ConnectionError("Could not connect to xAI Realtime.") from None
+    session = AsyncRealtimeSession(socket, plan, http)
+    try:
+        await session._send(_customer_setup(route, instructions, tools))
+        await asyncio.wait_for(_wait_for_update(socket), timeout=10)
+        await session._opened(started)
+    except BaseException:
+        await session.close()
+        raise
+    return session
+
+
+async def _wait_for_update(socket: Union[_MeteredSocket, _OpenAIWebRTCConnection]) -> None:
+    while True:
+        raw = await socket.recv()
+        if isinstance(raw, bytes) and isinstance(socket, _OpenAIWebRTCConnection):
+            continue  # The media track can deliver silence during signaling.
+        event = json.loads(raw)
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "session.updated":
+            return
+        if event.get("type") == "error":
+            raise ConnectionError("The provider did not accept the Realtime session setup.")
+
+
+def _customer_setup(
+    route: _Route, instructions: Optional[str], tools: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    fmt = {"type": "audio/pcm", "rate": 24000}
+    audio_input: dict[str, Any] = {"format": fmt}
+    audio_output: dict[str, Any] = {"format": fmt}
+    setup: dict[str, Any] = {"audio": {"input": audio_input, "output": audio_output}}
+    if route.provider == "xai":
+        setup["turn_detection"] = None
+        if route.voice:
+            setup["voice"] = route.voice
+    else:
+        setup.update(type="realtime", output_modalities=["audio"])
+        audio_input.update(transcription={"model": "gpt-4o-mini-transcribe"}, turn_detection={"type": "server_vad"})
+        if route.voice:
+            audio_output["voice"] = route.voice
+    if instructions is not None:
+        setup["instructions"] = instructions
+    if tools:
+        setup["tools"] = [{**tool, "type": "function"} for tool in tools]
+        setup["tool_choice"] = "auto"
+    return {"type": "session.update", "session": setup}

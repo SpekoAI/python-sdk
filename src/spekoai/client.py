@@ -26,7 +26,7 @@ from spekoai.models import (
     TranscribeStreamEvent,
     OptimizeFor,
 )
-from spekoai.realtime import AsyncRealtimeSession, connect_realtime
+from spekoai.realtime import AsyncRealtimeSession, RealtimeProvider, connect_realtime
 from spekoai.resources import (
     AgentsResource,
     AsyncAgentsResource,
@@ -443,14 +443,15 @@ class AsyncSpeko:
         self,
         *,
         model: str,
+        provider: RealtimeProvider = "google",
         provider_token: Optional[str] = None,
         instructions: Optional[str] = None,
         tools: Sequence[dict[str, Any]] = (),
         idempotency_key: Optional[str] = None,
     ) -> AsyncRealtimeSession:
-        """Connect to Gemini Live using a managed or customer-issued ephemeral token."""
+        """Connect directly to the selected realtime provider."""
         return await connect_realtime(
-            self._client, model=model, provider_token=provider_token, instructions=instructions, tools=tools,
+            self._client, provider=provider, model=model, provider_token=provider_token, instructions=instructions, tools=tools,
             idempotency_key=idempotency_key,
         )
 

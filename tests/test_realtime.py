@@ -312,7 +312,7 @@ async def test_xai_uses_customer_subprotocol_and_pcm(monkeypatch, respx_mock, ma
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
         with pytest.raises(ValueError, match="Managed direct realtime"):
             await sdk.connect_realtime(provider="xai", model=model)
-        for key in ("sk_speko_test", "gwt1.cell-event-token", "eyJheader.payload.signature", "AIza" + "x" * 35):
+        for key in ("sk_speko_test", "gwt1.cell-event-token", "eyJheader.payload.signature", "eyJheader..iv.ciphertext.tag", "AIza" + "x" * 35):
             with pytest.raises(ValueError, match="ephemeral token"):
                 await sdk.connect_realtime(provider="xai", model=model, provider_token=key)
         assert not admission.called

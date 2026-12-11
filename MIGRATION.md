@@ -42,7 +42,7 @@ The SDK sends it only to that provider. The default provider is `google`.
 | Provider | Transport | PCM16 input | Turn boundary |
 | --- | --- | --- | --- |
 | `google` | Gemini Live WebSocket | 16 kHz mono | `commit()` ends the input stream |
-| `xai` | xAI Realtime WebSocket | 24 kHz mono | `commit()` commits audio and requests a response |
+| `xai` | xAI Realtime WebSocket | 24 kHz mono | Server VAD by default. Set `manual_turns=True` to control turns with `commit()` |
 | `openai` | OpenAI Realtime WebRTC | 24 kHz mono | `commit()` flushes partial RTP audio, then server VAD ends the turn after silence |
 
 Mint the OpenAI ephemeral token with the same model as the plan. Use

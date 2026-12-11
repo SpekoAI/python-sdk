@@ -448,11 +448,12 @@ class AsyncSpeko:
         instructions: Optional[str] = None,
         tools: Sequence[dict[str, Any]] = (),
         idempotency_key: Optional[str] = None,
+        manual_turns: bool = False,
     ) -> AsyncRealtimeSession:
-        """Connect directly to the selected realtime provider."""
+        """Connect directly to a provider. Set manual_turns to disable xAI server VAD."""
         return await connect_realtime(
             self._client, provider=provider, model=model, provider_token=provider_token, instructions=instructions, tools=tools,
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key, manual_turns=manual_turns,
         )
 
     async def transcribe(

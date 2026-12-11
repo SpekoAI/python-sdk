@@ -122,7 +122,7 @@ def _validate_plan(
         or route.endpoint != endpoint
         or plan.expires_at.tzinfo is None
         or plan.expires_at <= datetime.now(timezone.utc)
-        or _model_name(provider, route.model) != model
+        or (model != "auto" and _model_name(provider, route.model) != model)
     ):
         raise ValueError(f"The cell did not issue a usable {source.upper()} {label} client plan.")
     if source == "managed":
@@ -161,11 +161,13 @@ class AsyncRealtimeSession:
 
     def __init__(
         self, socket: Union[_MeteredSocket, _OpenAIWebRTCConnection], plan: _Plan, http: httpx.AsyncClient,
+        *, manual_turns: bool = False,
     ) -> None:
         self._socket = socket
         self._plan = plan
         self.input_sample_rate = _ROUTES[plan.route.provider][3]
         self._http = http
+        self._manual_turns = manual_turns
         self._tool_names: dict[str, str] = {}
         self._tool_result_lock = asyncio.Lock()
         self._close_task: Optional[asyncio.Task[None]] = None
@@ -215,7 +217,8 @@ class AsyncRealtimeSession:
             return
         if self._plan.route.provider == "xai":
             await self._send({"type": "input_audio_buffer.commit"})
-            await self._send({"type": "response.create"})
+            if self._manual_turns:
+                await self._send({"type": "response.create"})
             return
         await self._send({"realtimeInput": {"audioStreamEnd": True}})
 
@@ -323,7 +326,7 @@ class AsyncRealtimeSession:
     async def _opened(self, started: float) -> None:
         self._opened_at = time.monotonic()
         event = self._event("session.opened", provider_open_ms=max(0, int((self._opened_at - started) * 1000)))
-        if isinstance(self._socket, _OpenAIWebRTCConnection) or self._authorized_ms is not None:
+        if self._plan.route.provider != "google" or self._authorized_ms is not None:
             self._disconnect_task = asyncio.create_task(self._observe_disconnect())
         if self._authorized_ms is not None and self._plan.telemetry.flush_interval_ms is not None:
             self._report_task = asyncio.create_task(self._report_periodically(
@@ -372,6 +375,7 @@ async def connect_realtime(
     instructions: Optional[str],
     tools: Sequence[dict[str, Any]],
     idempotency_key: Optional[str],
+    manual_turns: bool = False,
 ) -> AsyncRealtimeSession:
     if http.base_url.scheme != "https":
         raise SpekoConfigError("Provider-direct realtime requires an HTTPS API host.")
@@ -387,7 +391,7 @@ async def connect_realtime(
     if provider_token is not None:
         pattern = {
             "google": r"auth_tokens/[^\s/?#]+",
-            "xai": r"[a-zA-Z0-9._~-]+",
+            "xai": r"(?!sk[_-]|ek_|Bearer\.)[a-zA-Z0-9._~-]+",
             "openai": r"ek_[a-zA-Z0-9_-]+",
         }[provider]
         if not re.fullmatch(pattern, provider_token):
@@ -427,7 +431,7 @@ async def connect_realtime(
             raise ValueError("The cell returned an invalid Gemini Live ephemeral token.")
     if provider != "google":
         assert provider_token is not None
-        return await _open_customer_session(http, plan, provider_token, instructions, tools)
+        return await _open_customer_session(http, plan, provider_token, instructions, tools, manual_turns)
 
     generation: dict[str, Any] = {"responseModalities": ["AUDIO"]}
     if route.model.endswith("-extended-thinking"):
@@ -470,7 +474,7 @@ async def connect_realtime(
 
 async def _open_customer_session(
     http: httpx.AsyncClient, plan: _Plan, token: str,
-    instructions: Optional[str], tools: Sequence[dict[str, Any]],
+    instructions: Optional[str], tools: Sequence[dict[str, Any]], manual_turns: bool,
 ) -> AsyncRealtimeSession:
     route = plan.route
     started = time.monotonic()
@@ -485,10 +489,10 @@ async def _open_customer_session(
             )
         except (OSError, WebSocketException, asyncio.TimeoutError):
             raise ConnectionError("Could not connect to xAI Realtime.") from None
-    session = AsyncRealtimeSession(socket, plan, http)
+    session = AsyncRealtimeSession(socket, plan, http, manual_turns=manual_turns)
     try:
-        await session._send(_customer_setup(route, instructions, tools))
-        await asyncio.wait_for(_wait_for_update(socket), timeout=10)
+        await session._send(_customer_setup(route, instructions, tools, manual_turns))
+        await asyncio.wait_for(_wait_for_update(socket, route), timeout=10)
         await session._opened(started)
     except BaseException:
         await session.close()
@@ -496,7 +500,8 @@ async def _open_customer_session(
     return session
 
 
-async def _wait_for_update(socket: Union[_MeteredSocket, _OpenAIWebRTCConnection]) -> None:
+async def _wait_for_update(socket: Union[_MeteredSocket, _OpenAIWebRTCConnection], route: _Route) -> None:
+    active_model = None
     while True:
         raw = await socket.recv()
         if isinstance(raw, bytes) and isinstance(socket, _OpenAIWebRTCConnection):
@@ -504,21 +509,39 @@ async def _wait_for_update(socket: Union[_MeteredSocket, _OpenAIWebRTCConnection
         event = json.loads(raw)
         if not isinstance(event, dict):
             continue
-        if event.get("type") == "session.updated":
-            return
-        if event.get("type") == "error":
+        kind = event.get("type")
+        if kind == "error":
             raise ConnectionError("The provider did not accept the Realtime session setup.")
+        if route.provider == "openai" and kind in ("session.created", "session.updated"):
+            config = event.get("session")
+            if isinstance(config, dict):
+                active_model = config.get("model") or active_model
+            if active_model is not None and not _matching_openai_model(route.model, active_model):
+                raise ConnectionError("OpenAI Realtime session model differs from the Cell plan.")
+        if kind == "session.updated":
+            if route.provider == "openai" and not _matching_openai_model(route.model, active_model):
+                raise ConnectionError("OpenAI Realtime did not confirm the session model.")
+            return
+
+
+def _matching_openai_model(expected: str, actual: Any) -> bool:
+    return actual == expected or (
+        isinstance(actual, str)
+        and actual.startswith(expected + "-")
+        and re.fullmatch(r"\d{4}-\d{2}-\d{2}", actual[len(expected) + 1:]) is not None
+    )
 
 
 def _customer_setup(
-    route: _Route, instructions: Optional[str], tools: Sequence[dict[str, Any]],
+    route: _Route, instructions: Optional[str], tools: Sequence[dict[str, Any]], manual_turns: bool,
 ) -> dict[str, Any]:
     fmt = {"type": "audio/pcm", "rate": 24000}
     audio_input: dict[str, Any] = {"format": fmt}
     audio_output: dict[str, Any] = {"format": fmt}
     setup: dict[str, Any] = {"audio": {"input": audio_input, "output": audio_output}}
     if route.provider == "xai":
-        setup["turn_detection"] = None
+        setup["turn_detection"] = None if manual_turns else {"type": "server_vad"}
+        audio_input["transcription"] = {"model": "grok-transcribe"}
         if route.voice:
             setup["voice"] = route.voice
     else:

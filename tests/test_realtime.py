@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -207,3 +208,185 @@ async def test_managed_provider_close_stops_reporting_while_periodic_post_is_pen
         "thinkingLevel": "low",
     }
     assert [batch[0]["data"]["quantity_millis"] for batch in received[1:]] == [1000, 1500]
+
+
+class FakeRTCDataChannel:
+    model = "gpt-realtime"
+
+    def __init__(self) -> None:
+        self.readyState = "connecting"
+        self.sent: list[str] = []
+        self.listeners: dict[str, object] = {}
+
+    def on(self, event: str):
+        def register(listener):
+            self.listeners[event] = listener
+            return listener
+
+        return register
+
+    def open(self) -> None:
+        self.readyState = "open"
+        listener = self.listeners.get("open")
+        if callable(listener):
+            listener()
+
+    def send(self, payload: str) -> None:
+        self.sent.append(payload)
+        if json.loads(payload).get("type") == "session.update":
+            listener = self.listeners.get("message")
+            if callable(listener):
+                listener(json.dumps({"type": "session.updated", "session": {"model": self.model}}))
+
+    def close(self) -> None:
+        self.readyState = "closed"
+        listener = self.listeners.get("close")
+        if callable(listener):
+            listener()
+
+
+class FakeRTCPeerConnection:
+    instances: list["FakeRTCPeerConnection"] = []
+
+    def __init__(self) -> None:
+        self.connectionState = "new"
+        self.localDescription = None
+        self.remote_description = None
+        self.channel = FakeRTCDataChannel()
+        self.listeners: dict[str, object] = {}
+        self.input_track = None
+        self.__class__.instances.append(self)
+
+    def on(self, event: str):
+        def register(listener):
+            self.listeners[event] = listener
+            return listener
+
+        return register
+
+    def addTrack(self, track) -> None:  # noqa: N802 - mirrors aiortc
+        self.input_track = track
+
+    def createDataChannel(self, label: str) -> FakeRTCDataChannel:  # noqa: N802
+        assert label == "oai-events"
+        return self.channel
+
+    async def createOffer(self):  # noqa: N802
+        return SimpleNamespace(type="offer", sdp="offer-sdp")
+
+    async def setLocalDescription(self, description) -> None:  # noqa: N802
+        self.localDescription = description
+
+    async def setRemoteDescription(self, description) -> None:  # noqa: N802
+        self.remote_description = description
+        self.connectionState = "connected"
+        self.channel.open()
+
+    async def close(self) -> None:
+        self.connectionState = "closed"
+
+
+def customer_plan(provider, model):
+    adapter, transport, endpoint, _ = direct._ROUTES[provider]
+    result = plan(endpoint)
+    result["route"].update(provider=provider, adapter=adapter, transport=transport, model=model)
+    return result
+
+
+@pytest.mark.parametrize("manual_turns", [False, True])
+async def test_xai_uses_customer_subprotocol_and_pcm(monkeypatch, respx_mock, manual_turns):
+    model = "grok-voice-3.0"
+    admission = respx_mock.post("https://cell.example.test/v1/session-plans").mock(
+        return_value=httpx.Response(201, json=customer_plan("xai", model))
+    )
+    respx_mock.post("https://cell.example.test/v1/runtime-events").mock(return_value=httpx.Response(204))
+    socket = AsyncMock()
+    socket.peer_closed_at = None
+    socket.recv.side_effect = ['{"type":"session.created"}', '{"type":"session.updated"}']
+    closed = asyncio.Event()
+    socket.wait_closed.side_effect = closed.wait
+    socket.close.side_effect = closed.set
+    dial = AsyncMock(return_value=socket)
+    monkeypatch.setattr(direct, "_NoRedirectSocket", dial)
+    token = "xai-realtime-client-secret-test"
+    async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
+        with pytest.raises(ValueError, match="Managed direct realtime"):
+            await sdk.connect_realtime(provider="xai", model=model)
+        for key in ("sk_speko_test", "gwt1.cell-event-token", "eyJheader.payload.signature", "eyJheader..iv.ciphertext.tag", "AIza" + "x" * 35):
+            with pytest.raises(ValueError, match="ephemeral token"):
+                await sdk.connect_realtime(provider="xai", model=model, provider_token=key)
+        assert not admission.called
+        async with await sdk.connect_realtime(
+            provider="xai", model=model, provider_token=token, manual_turns=manual_turns
+        ) as call:
+            assert call.input_sample_rate == 24000
+            await call.send_audio(b"\x01\x02")
+            await call.commit()
+            await call.send_tool_result("lookup", {"found": True})
+    frames = [json.loads(call.args[0]) for call in socket.send.await_args_list]
+    assert frames[0]["session"]["turn_detection"] == (None if manual_turns else {"type": "server_vad"})
+    assert frames[0]["session"]["audio"]["input"]["transcription"] == {"model": "grok-transcribe"}
+    assert [frame["type"] for frame in frames] == [
+        "session.update", "input_audio_buffer.append", "input_audio_buffer.commit",
+        *(["response.create"] if manual_turns else []), "conversation.item.create", "response.create",
+    ]
+    assert dial.call_args.args == (f"wss://api.x.ai/v1/realtime?model={model}",)
+    assert dial.call_args.kwargs["subprotocols"] == [f"xai-client-secret.{token}"]
+    body = admission.calls.last.request.content
+    assert token.encode() not in body
+    assert json.loads(body)["execution"]["credential_source"] == "byok"
+
+
+@pytest.mark.parametrize("model", ["gpt-realtime", "gpt-realtime-2025-08-28"])
+async def test_openai_uses_customer_sdp_and_rtp(monkeypatch, respx_mock, model):
+    from spekoai import _realtime_webrtc as rtc
+
+    FakeRTCPeerConnection.instances.clear()
+    monkeypatch.setattr(rtc, "RTCPeerConnection", FakeRTCPeerConnection)
+    monkeypatch.setattr(FakeRTCDataChannel, "model", model)
+    admission = respx_mock.post("https://cell.example.test/v1/session-plans").mock(
+        return_value=httpx.Response(201, json=customer_plan("openai", "gpt-realtime"))
+    )
+    respx_mock.post("https://cell.example.test/v1/runtime-events").mock(return_value=httpx.Response(204))
+    sdp = respx_mock.post("https://api.openai.com/v1/realtime/calls").mock(
+        return_value=httpx.Response(201, text="answer-sdp")
+    )
+    async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
+        opening = sdk.connect_realtime(provider="openai", model="gpt-realtime", provider_token="ek_test")
+        if model != "gpt-realtime":
+            with pytest.raises(ConnectionError, match="differs from the Cell plan"):
+                await opening
+            peer, = FakeRTCPeerConnection.instances
+            assert peer.connectionState == "closed"
+            return
+        async with await opening as call:
+            peer, = FakeRTCPeerConnection.instances
+            assert peer.remote_description.sdp == "answer-sdp"
+            assert call.input_sample_rate == 24000
+            await call.send_audio(b"\x01\x02")
+            await call.commit()
+            frame = await peer.input_track.recv()
+            assert bytes(frame.planes[0]).startswith(b"\x01\x02")
+            await call.send_tool_result("lookup", {"found": True})
+    assert peer.connectionState == "closed"
+    assert [json.loads(message)["type"] for message in peer.channel.sent] == [
+        "session.update", "conversation.item.create", "response.create",
+    ]
+    request = sdp.calls.last.request
+    assert request.headers["authorization"] == "Bearer ek_test"
+    assert request.headers["content-type"] == "application/sdp"
+    assert request.content == b"offer-sdp"
+    assert b"ek_test" not in admission.calls.last.request.content
+
+async def test_openai_does_not_signal_an_expired_plan(monkeypatch, respx_mock):
+    from spekoai import _realtime_webrtc as rtc
+
+    FakeRTCPeerConnection.instances.clear()
+    monkeypatch.setattr(rtc, "RTCPeerConnection", FakeRTCPeerConnection)
+    with pytest.raises(ConnectionError, match="expired"):
+        await rtc.open_webrtc(
+            "https://api.openai.com/v1/realtime/calls", "ek_test", datetime.now(timezone.utc),
+        )
+    peer, = FakeRTCPeerConnection.instances
+    assert peer.connectionState == "closed"
+    assert not respx_mock.calls

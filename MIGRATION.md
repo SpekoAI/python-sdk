@@ -33,24 +33,32 @@ Native calls send an `Idempotency-Key`. Reuse `idempotency_key` for a retry of t
 
 ## Provider-direct realtime
 
-`AsyncSpeko.connect_realtime(model=..., provider_token=..., instructions=..., tools=...)`
-opens a direct Gemini Live WebSocket after the cell issues a BYOK plan.
-Supply an ephemeral Gemini Live token minted under your own Google project.
-The SDK sends it only to Google. The workspace needs a signed Google realtime
-route for BYOK and a Speko key with `speko:execute`. Omit `provider_token` to
-use a managed route and let the cell issue a single-use credential. Managed
-sessions send cumulative connected time and a final report at close, capped
-at the plan's authorized duration. The provider controls the connection
-lifetime.
+`AsyncSpeko.connect_realtime(provider=..., model=..., provider_token=..., instructions=..., tools=...)`
+requests a client-placement plan from the cell. It requires the exact provider
+and model in signed BYOK Gateway routes and a Speko API key with
+`speko:execute`. Mint the short-lived `provider_token` in your provider account.
+The SDK sends it only to that provider. The default provider is `google`.
 
-`AsyncRealtimeSession` sends mono 16 kHz PCM16 bytes with `send_audio` and
-marks the end of input with `commit`. `receive` returns provider frames,
-including audio and tool calls. Pass the provider's tool call ID and your
-result object to `send_tool_result`. Use the session as an async context
-manager or call `close`.
+| Provider | Transport | PCM16 input | Turn boundary |
+| --- | --- | --- | --- |
+| `google` | Gemini Live WebSocket | 16 kHz mono | `commit()` ends the input stream |
+| `xai` | xAI Realtime WebSocket | 24 kHz mono | Server VAD by default. Set `manual_turns=True` to control turns with `commit()` |
+| `openai` | OpenAI Realtime WebRTC | 24 kHz mono | `commit()` flushes partial RTP audio, then server VAD ends the turn after silence |
+
+Mint the OpenAI ephemeral token with the same exact model ID as the plan.
+Use the versioned ID if OpenAI reports a concrete snapshot for an alias. Use
+`send_audio` with PCM bytes and `receive` for provider frames and tool calls.
+OpenAI WebRTC audio arrives from the remote track as base64
+`response.output_audio.delta` frames. Reply with `send_tool_result` and use the
+session as an async context manager or call `close`.
+
+Managed direct admission is available only for Gemini Live. Omit
+`provider_token` for the managed credential. Managed Gemini Live reports
+cumulative connected time and a final report capped at the plan's authorized
+duration. The provider controls the connection lifetime.
 
 Connection attempts raise locally on failure. A failed upgrade can leave no
-cell lifecycle event, and a setup failure after upgrade can report only
+cell lifecycle event, and setup failure after upgrade can report only
 `session.closed`.
 
 ## Removed

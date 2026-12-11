@@ -45,7 +45,8 @@ The SDK sends it only to that provider. The default provider is `google`.
 | `xai` | xAI Realtime WebSocket | 24 kHz mono | Server VAD by default. Set `manual_turns=True` to control turns with `commit()` |
 | `openai` | OpenAI Realtime WebRTC | 24 kHz mono | `commit()` flushes partial RTP audio, then server VAD ends the turn after silence |
 
-Mint the OpenAI ephemeral token with the same model as the plan. Use
+Mint the OpenAI ephemeral token with the same exact model ID as the plan.
+Use the versioned ID if OpenAI reports a concrete snapshot for an alias. Use
 `send_audio` with PCM bytes and `receive` for provider frames and tool calls.
 OpenAI WebRTC audio arrives from the remote track as base64
 `response.output_audio.delta` frames. Reply with `send_tool_result` and use the

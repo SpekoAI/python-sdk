@@ -211,7 +211,7 @@ async def test_managed_provider_close_stops_reporting_while_periodic_post_is_pen
 
 
 class FakeRTCDataChannel:
-    model = "gpt-realtime-2025-08-28"
+    model = "gpt-realtime"
 
     def __init__(self) -> None:
         self.readyState = "connecting"
@@ -312,7 +312,7 @@ async def test_xai_uses_customer_subprotocol_and_pcm(monkeypatch, respx_mock, ma
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
         with pytest.raises(ValueError, match="Managed direct realtime"):
             await sdk.connect_realtime(provider="xai", model=model)
-        for key in ("sk_speko_test", "gwt1.cell-event-token"):
+        for key in ("sk_speko_test", "gwt1.cell-event-token", "AIza" + "x" * 35):
             with pytest.raises(ValueError, match="ephemeral token"):
                 await sdk.connect_realtime(provider="xai", model=model, provider_token=key)
         assert not admission.called
@@ -337,7 +337,7 @@ async def test_xai_uses_customer_subprotocol_and_pcm(monkeypatch, respx_mock, ma
     assert json.loads(body)["execution"]["credential_source"] == "byok"
 
 
-@pytest.mark.parametrize("model", ["gpt-realtime-2025-08-28", "other-model"])
+@pytest.mark.parametrize("model", ["gpt-realtime", "gpt-realtime-2025-08-28"])
 async def test_openai_uses_customer_sdp_and_rtp(monkeypatch, respx_mock, model):
     from spekoai import _realtime_webrtc as rtc
 
@@ -353,7 +353,7 @@ async def test_openai_uses_customer_sdp_and_rtp(monkeypatch, respx_mock, model):
     )
     async with AsyncSpeko(api_key="sk_speko_test", base_url="https://cell.example.test") as sdk:
         opening = sdk.connect_realtime(provider="openai", model="gpt-realtime", provider_token="ek_test")
-        if model == "other-model":
+        if model != "gpt-realtime":
             with pytest.raises(ConnectionError, match="differs from the Cell plan"):
                 await opening
             peer, = FakeRTCPeerConnection.instances

@@ -392,7 +392,7 @@ async def connect_realtime(
     if provider_token is not None:
         pattern = {
             "google": r"auth_tokens/[^\s/?#]+",
-            "xai": r"(?!sk[_-]|ek_|gwt1\.|Bearer\.)[a-zA-Z0-9._~-]+",
+            "xai": r"(?!sk[_-]|ek_|gwt1\.|Bearer\.|AIza[A-Za-z0-9_-]{35}$)[a-zA-Z0-9._~-]+",
             "openai": r"ek_[a-zA-Z0-9_-]+",
         }[provider]
         if not re.fullmatch(pattern, provider_token):
@@ -517,20 +517,12 @@ async def _wait_for_update(socket: Union[_MeteredSocket, _OpenAIWebRTCConnection
             config = event.get("session")
             if isinstance(config, dict):
                 active_model = config.get("model") or active_model
-            if active_model is not None and not _matching_openai_model(route.model, active_model):
+            if active_model is not None and active_model != route.model:
                 raise ConnectionError("OpenAI Realtime session model differs from the Cell plan.")
         if kind == "session.updated":
-            if route.provider == "openai" and not _matching_openai_model(route.model, active_model):
+            if route.provider == "openai" and active_model != route.model:
                 raise ConnectionError("OpenAI Realtime did not confirm the session model.")
             return
-
-
-def _matching_openai_model(expected: str, actual: Any) -> bool:
-    return actual == expected or (
-        isinstance(actual, str)
-        and actual.startswith(expected + "-")
-        and re.fullmatch(r"\d{4}-\d{2}-\d{2}", actual[len(expected) + 1:]) is not None
-    )
 
 
 def _customer_setup(

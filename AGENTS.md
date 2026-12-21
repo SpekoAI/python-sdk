@@ -12,7 +12,29 @@ Guidance for AI coding agents working with `spekoai` (Python SDK).
 pip install spekoai
 ```
 
-## Quickstart
+## Hosted Router for new workspaces
+
+For a workspace on [platform.speko.com](https://platform.speko.com/agents/keys), set `SPEKO_API_KEY` on your server. Check the key without generating audio.
+
+```python
+import os
+import httpx
+
+response = httpx.get(
+    "https://router.speko.com/v1/models",
+    params={"kind": "tts", "language": "en"},
+    headers={"Authorization": "Bearer " + os.environ["SPEKO_API_KEY"]},
+    follow_redirects=False,
+)
+response.raise_for_status()
+print(len(response.json()["models"]))
+```
+
+Send speech requests to `POST https://router.speko.com/v1/tts/speech` with `speko:execute`. Speech generation consumes credits. Keep the SDK's platform base URL separate from the Router.
+
+## Legacy SDK quickstart
+
+For workspaces still on the legacy platform, keep your current endpoints, including `https://router.speko.dev` for hosted inference. The SDK methods below use the legacy API routes.
 
 ```python
 import os

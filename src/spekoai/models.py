@@ -1039,6 +1039,13 @@ class AgentLlmOptions(_SpekoModel):
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
     model: Optional[str] = None
+    reasoning_effort: Optional[
+        Literal["none", "minimal", "low", "medium", "high", "xhigh"]
+    ] = None
+    # GPT-Live agents: the OpenAI model behind the voice, and whether it also
+    # hears the caller's latest turn (needs a backend that takes audio).
+    backend_model: Optional[str] = None
+    backend_input_audio: Optional[bool] = None
 
 
 class AgentAllowedProviders(_SpekoModel):

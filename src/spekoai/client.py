@@ -193,6 +193,9 @@ def _synthesize_body(
     speed: Optional[float],
     instructions: Optional[str],
     spoken_form: Optional[bool],
+    pronunciations: Optional[list[dict[str, str]]],
+    use_saved_pronunciations: Optional[bool],
+    speak_bracketed_text: Optional[bool],
     constraints: Optional[dict[str, Any]],
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"text": text, "intent": intent}
@@ -206,6 +209,12 @@ def _synthesize_body(
         body["instructions"] = instructions
     if spoken_form is not None:
         body["spokenForm"] = spoken_form
+    if pronunciations is not None:
+        body["pronunciations"] = pronunciations
+    if use_saved_pronunciations is not None:
+        body["useSavedPronunciations"] = use_saved_pronunciations
+    if speak_bracketed_text is not None:
+        body["speakBracketedText"] = speak_bracketed_text
     if constraints is not None:
         body["constraints"] = constraints
     return body
@@ -584,6 +593,9 @@ class Speko:
         speed: Optional[float] = None,
         instructions: Optional[str] = None,
         spoken_form: Optional[bool] = None,
+        pronunciations: Optional[list[dict[str, str]]] = None,
+        use_saved_pronunciations: Optional[bool] = None,
+        speak_bracketed_text: Optional[bool] = None,
         constraints: ConstraintsInput = None,
         session_id: Optional[str] = None,
     ) -> SynthesizeResult:
@@ -597,6 +609,12 @@ class Speko:
         - ``instructions``: free-text speaking-style instruction; only
           instruction-capable models honor it (safe to always pass).
         - ``spoken_form``: normalize text into spoken form before TTS.
+        - ``pronunciations``: how to say words the voice gets wrong, for this
+          request: ``[{"word": "SUMIFS", "sayAs": "sum ifs"}]``, at most 500.
+        - ``use_saved_pronunciations``: also apply the workspace's saved list.
+          An entry in ``pronunciations`` wins for its word.
+        - ``speak_bracketed_text``: speak text in [square brackets] without its
+          brackets. By default it is a stage direction and not spoken.
         """
         intent = _intent_from_fields(language, region, optimize_for)
         body = _synthesize_body(
@@ -607,6 +625,9 @@ class Speko:
             speed=speed,
             instructions=instructions,
             spoken_form=spoken_form,
+            pronunciations=pronunciations,
+            use_saved_pronunciations=use_saved_pronunciations,
+            speak_bracketed_text=speak_bracketed_text,
             constraints=_constraints_payload(constraints),
         )
         resp = self._client.post(
@@ -627,6 +648,9 @@ class Speko:
         speed: Optional[float] = None,
         instructions: Optional[str] = None,
         spoken_form: Optional[bool] = None,
+        pronunciations: Optional[list[dict[str, str]]] = None,
+        use_saved_pronunciations: Optional[bool] = None,
+        speak_bracketed_text: Optional[bool] = None,
         constraints: ConstraintsInput = None,
         session_id: Optional[str] = None,
     ) -> SynthesizeStream:
@@ -648,6 +672,9 @@ class Speko:
             speed=speed,
             instructions=instructions,
             spoken_form=spoken_form,
+            pronunciations=pronunciations,
+            use_saved_pronunciations=use_saved_pronunciations,
+            speak_bracketed_text=speak_bracketed_text,
             constraints=_constraints_payload(constraints),
         )
         request = self._client.build_request(
@@ -903,6 +930,9 @@ class AsyncSpeko:
         speed: Optional[float] = None,
         instructions: Optional[str] = None,
         spoken_form: Optional[bool] = None,
+        pronunciations: Optional[list[dict[str, str]]] = None,
+        use_saved_pronunciations: Optional[bool] = None,
+        speak_bracketed_text: Optional[bool] = None,
         constraints: ConstraintsInput = None,
         session_id: Optional[str] = None,
     ) -> SynthesizeResult:
@@ -916,6 +946,9 @@ class AsyncSpeko:
             speed=speed,
             instructions=instructions,
             spoken_form=spoken_form,
+            pronunciations=pronunciations,
+            use_saved_pronunciations=use_saved_pronunciations,
+            speak_bracketed_text=speak_bracketed_text,
             constraints=_constraints_payload(constraints),
         )
         resp = await self._client.post(
@@ -936,6 +969,9 @@ class AsyncSpeko:
         speed: Optional[float] = None,
         instructions: Optional[str] = None,
         spoken_form: Optional[bool] = None,
+        pronunciations: Optional[list[dict[str, str]]] = None,
+        use_saved_pronunciations: Optional[bool] = None,
+        speak_bracketed_text: Optional[bool] = None,
         constraints: ConstraintsInput = None,
         session_id: Optional[str] = None,
     ) -> AsyncSynthesizeStream:
@@ -955,6 +991,9 @@ class AsyncSpeko:
             speed=speed,
             instructions=instructions,
             spoken_form=spoken_form,
+            pronunciations=pronunciations,
+            use_saved_pronunciations=use_saved_pronunciations,
+            speak_bracketed_text=speak_bracketed_text,
             constraints=_constraints_payload(constraints),
         )
         request = self._client.build_request(

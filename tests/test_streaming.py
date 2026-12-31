@@ -257,6 +257,39 @@ def test_synthesize_stream_metadata_and_chunks(speko):
 
 
 @respx.mock
+async def test_synthesize_pronunciation_options(speko, aspeko):
+    route = respx.post(f"{BASE}/v1/synthesize").respond(
+        content=b"audio", headers={"content-type": "audio/mpeg"}
+    )
+    options = {
+        "pronunciations": [{"word": "SUMIFS", "sayAs": "sum ifs"}],
+        "use_saved_pronunciations": True,
+        "speak_bracketed_text": False,
+    }
+
+    def sent():
+        return json.loads(route.calls.last.request.content)
+
+    def check():
+        body = sent()
+        assert body["pronunciations"] == options["pronunciations"]
+        assert body["useSavedPronunciations"] is True
+        assert body["speakBracketedText"] is False
+
+    speko.synthesize("Use SUMIFS.", language="en", **options)
+    check()
+    speko.synthesize_stream("Use SUMIFS.", language="en", **options).close()
+    check()
+    await aspeko.synthesize("Use SUMIFS.", language="en", **options)
+    check()
+    await (await aspeko.synthesize_stream("Use SUMIFS.", language="en", **options)).aclose()
+    check()
+
+    speko.synthesize("Hello", language="en")
+    assert set(sent()) == {"text", "intent"}
+
+
+@respx.mock
 def test_synthesize_stream_http_error(speko):
     respx.post(f"{BASE}/v1/synthesize").respond(
         status_code=400, json={"error": "bad voice", "code": "INVALID_VOICE"}

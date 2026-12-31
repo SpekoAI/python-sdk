@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator, Iterable, Iterator
 from typing import Any, Optional, TypeVar, Union
 from urllib.parse import quote
@@ -58,10 +59,50 @@ async def araise_for_status_streamed(resp: httpx.Response) -> None:
     raise_for_status(resp)
 
 
+# The SSE spec (WHATWG HTML, "Server-sent events") ends a line only on CRLF, LF, or CR.
+# ``str.splitlines()`` also splits on U+2028, U+2029, U+0085, VT, FF and U+001C-U+001E. U+2028,
+# U+2029 and U+0085 appear unescaped in JSON strings, so it must not be used on SSE text.
+_SSE_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+def _split_sse_lines(block: str) -> list[str]:
+    return _SSE_LINE_BREAK.split(block)
+
+
+class _SseFramer:
+    """Incrementally split decoded text chunks into SSE blocks.
+
+    Events end at a blank line, and a line ends at CRLF, LF, or CR, so ``\\r\\n\\r\\n`` and
+    ``\\r\\r`` delimit events just like ``\\n\\n``. A trailing ``\\r`` is held back until the
+    next chunk, since it may be the first half of a CRLF split across chunks.
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+
+    def feed(self, chunk: str) -> list[str]:
+        text = self._buffer + chunk
+        pending_cr = text.endswith("\r")
+        if pending_cr:
+            text = text[:-1]
+        *blocks, rest = _normalize_newlines(text).split("\n\n")
+        self._buffer = rest + ("\r" if pending_cr else "")
+        return [block for block in blocks if block.strip()]
+
+    def finish(self) -> list[str]:
+        """Flush an unterminated final block at end of stream."""
+        rest, self._buffer = _normalize_newlines(self._buffer), ""
+        return [rest] if rest.strip() else []
+
+
+def _normalize_newlines(text: str) -> str:
+    return _SSE_LINE_BREAK.sub("\n", text)
+
+
 def decode_sse_block(block: str) -> tuple[str, Any]:
     event = "message"
     data_lines: list[str] = []
-    for line in block.splitlines():
+    for line in _split_sse_lines(block):
         if line.startswith("event:"):
             event = line[len("event:") :].strip()
         elif line.startswith("data:"):
@@ -78,60 +119,48 @@ def decode_sse_block_with_id(block: str) -> tuple[str, Optional[str], Any]:
     """Decode an SSE frame while preserving its resumable ``id`` field."""
     event, data = decode_sse_block(block)
     event_id: Optional[str] = None
-    for line in block.splitlines():
+    for line in _split_sse_lines(block):
         if line.startswith("id:"):
             event_id = line[len("id:") :].strip() or None
     return event, event_id, data
 
 
 def iter_sse(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
-    buffer = ""
+    framer = _SseFramer()
     for chunk in chunks:
-        buffer += chunk
-        while "\n\n" in buffer:
-            block, buffer = buffer.split("\n\n", 1)
-            if block.strip():
-                yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
+        for block in framer.feed(chunk):
+            yield decode_sse_block(block)
+    for block in framer.finish():
+        yield decode_sse_block(block)
 
 
 async def aiter_sse(chunks: AsyncIterator[str]) -> AsyncIterator[tuple[str, Any]]:
-    buffer = ""
+    framer = _SseFramer()
     async for chunk in chunks:
-        buffer += chunk
-        while "\n\n" in buffer:
-            block, buffer = buffer.split("\n\n", 1)
-            if block.strip():
-                yield decode_sse_block(block)
-    if buffer.strip():
-        yield decode_sse_block(buffer)
+        for block in framer.feed(chunk):
+            yield decode_sse_block(block)
+    for block in framer.finish():
+        yield decode_sse_block(block)
 
 
 def iter_sse_with_id(chunks: Iterable[str]) -> Iterator[tuple[str, Optional[str], Any]]:
-    buffer = ""
+    framer = _SseFramer()
     for chunk in chunks:
-        buffer += chunk
-        while "\n\n" in buffer:
-            block, buffer = buffer.split("\n\n", 1)
-            if block.strip():
-                yield decode_sse_block_with_id(block)
-    if buffer.strip():
-        yield decode_sse_block_with_id(buffer)
+        for block in framer.feed(chunk):
+            yield decode_sse_block_with_id(block)
+    for block in framer.finish():
+        yield decode_sse_block_with_id(block)
 
 
 async def aiter_sse_with_id(
     chunks: AsyncIterator[str],
 ) -> AsyncIterator[tuple[str, Optional[str], Any]]:
-    buffer = ""
+    framer = _SseFramer()
     async for chunk in chunks:
-        buffer += chunk
-        while "\n\n" in buffer:
-            block, buffer = buffer.split("\n\n", 1)
-            if block.strip():
-                yield decode_sse_block_with_id(block)
-    if buffer.strip():
-        yield decode_sse_block_with_id(buffer)
+        for block in framer.feed(chunk):
+            yield decode_sse_block_with_id(block)
+    for block in framer.finish():
+        yield decode_sse_block_with_id(block)
 
 
 def dump_params(params: Union[ModelT, dict[str, Any]], model_cls: type[ModelT]) -> dict[str, Any]:

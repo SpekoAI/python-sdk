@@ -7,7 +7,7 @@ The client mirrors the TypeScript SDK's surface:
 - ``Speko.complete(messages=..., intent=...)`` / ``complete_stream``
 - Resource namespaces: ``usage``, ``credits``, ``voice``, ``voices``,
   ``sessions``, ``phone_numbers``, ``agents``, ``knowledge_bases``,
-  ``calls``, ``callbacks``, ``webhooks``, ``sms``.
+  ``calls``, ``callbacks``, ``webhooks``, ``sms``, ``whatsapp``.
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ from spekoai.resources import (
     AsyncVoiceResource,
     AsyncVoicesResource,
     AsyncWebhooksResource,
+    AsyncWhatsAppResource,
     CallbacksResource,
     CallsResource,
     CreditsResource,
@@ -80,6 +81,7 @@ from spekoai.resources import (
     VoiceResource,
     VoicesResource,
     WebhooksResource,
+    WhatsAppResource,
 )
 
 DEFAULT_BASE_URL = "https://api.speko.dev"
@@ -453,6 +455,7 @@ class Speko:
     callbacks: CallbacksResource
     webhooks: WebhooksResource
     sms: SmsResource
+    whatsapp: WhatsAppResource
 
     def __init__(
         self,
@@ -482,6 +485,7 @@ class Speko:
         self.callbacks = CallbacksResource(self._client)
         self.webhooks = WebhooksResource(self._client)
         self.sms = SmsResource(self._client)
+        self.whatsapp = WhatsAppResource(self._client)
 
     def close(self) -> None:
         self._client.close()
@@ -802,6 +806,7 @@ class AsyncSpeko:
     callbacks: AsyncCallbacksResource
     webhooks: AsyncWebhooksResource
     sms: AsyncSmsResource
+    whatsapp: AsyncWhatsAppResource
 
     def __init__(
         self,
@@ -832,6 +837,7 @@ class AsyncSpeko:
         self.callbacks = AsyncCallbacksResource(self._client)
         self.webhooks = AsyncWebhooksResource(self._client)
         self.sms = AsyncSmsResource(self._client)
+        self.whatsapp = AsyncWhatsAppResource(self._client)
 
     async def close(self, *, realtime_timeout: float = 5.0) -> None:
         """Close HTTP resources after a bounded realtime cleanup/report drain.

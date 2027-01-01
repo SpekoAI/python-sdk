@@ -626,8 +626,13 @@ class VoiceDialParams(_SpekoModel):
 
     # Destination number in E.164 format (e.g. "+12015551234").
     to: str
-    # Caller ID. Falls back to the org default if omitted server-side.
+    # Caller ID. Falls back to the org default if omitted server-side. With
+    # ``channel="whatsapp"``, one of the workspace's WhatsApp numbers; omitted,
+    # the WhatsApp number the agent answers.
     from_: Optional[str] = Field(default=None, alias="from")
+    # ``"whatsapp"`` calls ``to`` on WhatsApp instead of the phone network.
+    # Defaults to ``"phone"``.
+    channel: Optional[Literal["phone", "whatsapp"]] = None
     # Persisted assistant to run for this call. When supplied, `intent` can
     # be omitted.
     agent_id: Optional[str] = None
@@ -2385,3 +2390,65 @@ class SmsStreamEvent(_SpekoSnakeModel):
     conversation_id: str
     status: SmsMessageStatus
     occurred_at: str
+
+
+# --- WhatsApp -----------------------------------------------------------------
+
+
+WhatsAppCallingStatus = Literal["enabled", "disabled", "unknown"]
+
+
+class WhatsAppNumberConnectionPlatform(_SpekoModel):
+    id: str
+    kind: Literal["platform"] = "platform"
+
+
+class WhatsAppNumberConnectionCustomerApp(_SpekoModel):
+    id: str
+    kind: Literal["customer_app"] = "customer_app"
+    webhook_url: str
+    verify_token: str
+
+
+WhatsAppNumberConnection = Union[
+    WhatsAppNumberConnectionPlatform,
+    WhatsAppNumberConnectionCustomerApp,
+]
+
+
+class WhatsAppNumber(_SpekoModel):
+    id: str
+    # Meta's phone number ID.
+    phone_number_id: str
+    e164: str
+    display_name: Optional[str] = None
+    # The agent that answers calls to the number; None when none does.
+    agent_id: Optional[str] = None
+    calling_status: WhatsAppCallingStatus
+    calling_status_checked_at: Optional[str] = None
+    connection: WhatsAppNumberConnection = Field(discriminator="kind")
+    created_at: str
+
+
+class WhatsAppConnectParams(_SpekoModel):
+    access_token: str
+    app_secret: str
+    phone_number_id: str
+    agent_id: Optional[str] = None
+
+
+class WhatsAppConnection(_SpekoModel):
+    id: str
+    webhook_url: str
+    verify_token: str
+    number: WhatsAppNumber
+
+
+class WhatsAppNumberUpdateParams(_SpekoModel):
+    agent_id: Optional[str] = None
+
+
+class WhatsAppDisconnectResult(_SpekoModel):
+    id: str
+    revoked_at: str
+    calls_not_ended: Optional[int] = None

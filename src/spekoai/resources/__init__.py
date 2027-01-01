@@ -28,6 +28,7 @@ from spekoai.resources.webhooks import (
     WebhookDeliveriesResource,
     WebhooksResource,
 )
+from spekoai.resources.whatsapp import AsyncWhatsAppResource, WhatsAppResource
 
 __all__ = [
     "AgentsResource",
@@ -56,6 +57,8 @@ __all__ = [
     "VoicesResource",
     "AsyncWebhookDeliveriesResource",
     "AsyncWebhooksResource",
+    "AsyncWhatsAppResource",
     "WebhookDeliveriesResource",
     "WebhooksResource",
+    "WhatsAppResource",
 ]

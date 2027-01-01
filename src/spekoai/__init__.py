@@ -206,6 +206,15 @@ from spekoai.models import (
     WebhookRedeliverResult,
     WebJoinParams,
     WebJoinResult,
+    WhatsAppCallingStatus,
+    WhatsAppConnection,
+    WhatsAppConnectParams,
+    WhatsAppDisconnectResult,
+    WhatsAppNumber,
+    WhatsAppNumberConnection,
+    WhatsAppNumberConnectionCustomerApp,
+    WhatsAppNumberConnectionPlatform,
+    WhatsAppNumberUpdateParams,
     WorkspaceWebhookEventType,
 )
 from spekoai.realtime import AsyncRealtimeSession
@@ -415,6 +424,15 @@ __all__ = [
     "WebhookRedeliverResult",
     "WebJoinParams",
     "WebJoinResult",
+    "WhatsAppCallingStatus",
+    "WhatsAppConnectParams",
+    "WhatsAppConnection",
+    "WhatsAppDisconnectResult",
+    "WhatsAppNumber",
+    "WhatsAppNumberConnection",
+    "WhatsAppNumberConnectionCustomerApp",
+    "WhatsAppNumberConnectionPlatform",
+    "WhatsAppNumberUpdateParams",
     "WorkspaceWebhookEventType",
 ]
 
